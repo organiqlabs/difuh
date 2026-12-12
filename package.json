@@ -7,6 +7,7 @@
   "scripts": {
     "help": "bun run tools/help.ts",
     "build": "bun run tools/build.ts",
+    "bump-release": "bun run tools/bump-release.ts",
     "test": "bun run tools/test.ts",
     "check-syntax": "bun run tools/check-syntax.ts",
     "check-generated": "bun run tools/check-generated.ts",

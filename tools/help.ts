@@ -3,6 +3,7 @@ process.stdout.write(`quad commands (package.json scripts are the single source 
 
   bun run test                    run every local gate
   bun run build                   rebuild hook and installer bundles
+  bun run bump-release [-- args]   bump TAG/repo literals in the four release files, then build + checksums (--check verifies only)
   bun run generate-excludes       regenerate deny-list copies from secret-excludes.registry
   bun run generate-knobs          regenerate knob docs from hook constants
   bun run checksums               regenerate checksums.txt after an artifact edit
