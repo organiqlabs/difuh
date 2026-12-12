@@ -511,6 +511,53 @@ function warn(message) {
   process.stderr.write(`quad: ${message}
 `);
 }
+function readApiKey(env) {
+  const apiKey = env.GEMINI_API_KEY ?? "";
+  if (!apiKey) {
+    warn("GEMINI_API_KEY not set; skipping");
+    return null;
+  }
+  if (/["\\\r\n]/.test(apiKey)) {
+    warn("GEMINI_API_KEY contains characters unsafe for curl config; skipping");
+    return null;
+  }
+  return apiKey;
+}
+async function generateDraft(knobs, apiKey, cwd) {
+  const ctx = collectDiff(knobs, cwd);
+  if (!ctx)
+    return null;
+  const prompt = buildPrompt(knobs, ctx);
+  const provider = defaultProvider;
+  const body = provider.buildRequestBody(prompt);
+  const result = await callApi({
+    url: knobs.apiUrl,
+    headers: provider.authHeaders(apiKey),
+    body,
+    timeout: knobs.timeout
+  });
+  const parsed = provider.parseResponse(result.ok ? result.text : "", result.ok ? "" : result.error);
+  if (!parsed.msg) {
+    const detail = formatErrorText(parsed.error);
+    warn(`no message generated${detail ? `: ${detail}` : ""}`);
+    return null;
+  }
+  const cleaned = cleanResponse(parsed.msg);
+  if (!cleaned) {
+    warn("response contained only formatting noise; skipping");
+    return null;
+  }
+  return postprocess(cleaned, DEFAULTS.BODY_WRAP_WIDTH);
+}
+async function draftMessage(env, cwd) {
+  const apiKey = readApiKey(env);
+  if (apiKey === null)
+    return null;
+  const { knobs, warnings } = resolveKnobs(env);
+  for (const w of warnings)
+    warn(w);
+  return generateDraft(knobs, apiKey, cwd);
+}
 async function run() {
   if (argv[0] === "--print-knobs") {
     printKnobs((s) => process.stdout.write(s));
@@ -543,51 +590,27 @@ async function run() {
     warn(`directory '${messageDir(messageFile)}' is not writable; skipping`);
     return;
   }
-  const apiKey = env.GEMINI_API_KEY ?? "";
-  if (!apiKey) {
-    warn("GEMINI_API_KEY not set; skipping");
+  const apiKey = readApiKey(env);
+  if (apiKey === null)
     return;
-  }
-  if (/["\\\r\n]/.test(apiKey)) {
-    warn("GEMINI_API_KEY contains characters unsafe for curl config; skipping");
-    return;
-  }
   const { knobs, warnings } = resolveKnobs(env);
   for (const w of warnings)
     warn(w);
   const run = newRunContext();
   installSignalTraps(run);
-  const ctx = collectDiff(knobs);
-  if (!ctx) {
+  const draft = await generateDraft(knobs, apiKey, process.cwd());
+  if (!draft) {
     cleanup(run);
     return;
   }
-  const prompt = buildPrompt(knobs, ctx);
-  const provider = defaultProvider;
-  const body = provider.buildRequestBody(prompt);
-  const result = await callApi({
-    url: knobs.apiUrl,
-    headers: provider.authHeaders(apiKey),
-    body,
-    timeout: knobs.timeout
-  });
-  const parsed = provider.parseResponse(result.ok ? result.text : "", result.ok ? "" : result.error);
-  if (!parsed.msg) {
-    const detail = formatErrorText(parsed.error);
-    warn(`no message generated${detail ? `: ${detail}` : ""}`);
-    cleanup(run);
-    return;
-  }
-  const cleaned = cleanResponse(parsed.msg);
-  if (!cleaned) {
-    warn("response contained only formatting noise; skipping");
-    cleanup(run);
-    return;
-  }
-  const draft = postprocess(cleaned, DEFAULTS.BODY_WRAP_WIDTH);
   const written = writeDraft(messageFile, draft.rendered, original, run);
   cleanup(run);
   if (!written.ok)
     warn("could not write message file; leaving it unchanged");
 }
-await run();
+if (import.meta.main) {
+  await run();
+}
+export {
+  draftMessage
+};

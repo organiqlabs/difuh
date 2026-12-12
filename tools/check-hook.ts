@@ -13,6 +13,7 @@ mustRun(
     "tests/hook-request.test.ts",
     "tests/hook-message.test.ts",
     "tests/hook-signals.test.ts",
+    "tests/hook-draft.test.ts",
   ],
   { cwd: root },
 );

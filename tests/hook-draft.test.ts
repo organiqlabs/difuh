@@ -1,0 +1,85 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { draftMessage } from "../src/hook/main";
+import { ROOT, messageFile, scratchRepo, stage } from "./helpers/repo";
+import { stubApi } from "./helpers/server";
+
+const MAIN = join(ROOT, "src/hook/main.ts");
+
+describe("programmatic draft API", () => {
+  test("importing the hook entry does not execute the hook", async () => {
+    const s = scratchRepo("draft-import");
+    const stub = stubApi();
+    try {
+      stage(s, "a.txt", "x\n");
+      const msg = messageFile(s);
+      const before = readFileSync(msg, "utf8");
+      const importer = join(s.dir, "importer.ts");
+      writeFileSync(
+        importer,
+        `const m = await import(${JSON.stringify(MAIN)});\n` +
+          `console.log("draftMessage:" + typeof m.draftMessage);\n`,
+      );
+      const proc = Bun.spawn(["bun", importer, msg], {
+        cwd: s.dir,
+        env: {
+          ...s.env,
+          GEMINI_API_KEY: "k",
+          GEMINI_API_URL: stub.url,
+        } as Record<string, string>,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const stdout = await new Response(proc.stdout).text();
+      const code = await proc.exited;
+      expect(code).toBe(0);
+      expect(stdout).toContain("draftMessage:function");
+      expect(stub.bodies.length).toBe(0);
+      expect(readFileSync(msg, "utf8")).toBe(before);
+    } finally {
+      stub.stop();
+      s.cleanup();
+    }
+  });
+
+  test("draftMessage returns the post-processed draft for a staged change", async () => {
+    const s = scratchRepo("draft-api");
+    const stub = stubApi();
+    try {
+      stage(s, "a.txt", "x\n");
+      const draft = await draftMessage(
+        { GEMINI_API_KEY: "k", GEMINI_API_URL: stub.url } as NodeJS.ProcessEnv,
+        s.dir,
+      );
+      expect(draft).not.toBeNull();
+      expect(draft!.subject).toBe("feat: add a thing");
+      expect(draft!.rendered).toBe("feat: add a thing\n\nA short body.");
+      expect(stub.bodies.length).toBe(1);
+      expect(stub.keys).toEqual(["k"]);
+    } finally {
+      stub.stop();
+      s.cleanup();
+    }
+  });
+
+  test("draftMessage returns null without an API key", async () => {
+    const s = scratchRepo("draft-nokey");
+    try {
+      stage(s, "a.txt", "x\n");
+      expect(await draftMessage({} as NodeJS.ProcessEnv, s.dir)).toBeNull();
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  test("the entry keeps the print-knobs side door parity tests rely on", async () => {
+    const proc = Bun.spawn(["bun", MAIN, "--print-knobs"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const stdout = await new Response(proc.stdout).text();
+    expect(await proc.exited).toBe(0);
+    expect(stdout).toContain("DEFAULT_MODEL\tgemini-3.5-flash-lite");
+  });
+});

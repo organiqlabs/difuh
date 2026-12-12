@@ -5,12 +5,14 @@
  * and exits 0. SIGINT/SIGTERM clean up temporary files and exit 130/143.
  */
 import { collectDiff } from "./diff";
-import { DEFAULTS, printKnobs, resolveKnobs } from "./knobs";
+import { DEFAULTS, printKnobs, resolveKnobs, type Knobs } from "./knobs";
 import { runGit } from "../shared/git";
 import { buildPrompt } from "./prompt";
 import { defaultProvider } from "./provider";
 import { callApi, cleanResponse, formatErrorText } from "./response";
-import { postprocess } from "./postprocess";
+import { postprocess, type Draft } from "./postprocess";
+
+export type { Draft } from "./postprocess";
 import {
   hasContent,
   isReadableRegularFile,
@@ -28,6 +30,68 @@ const env = process.env;
 
 function warn(message: string): void {
   process.stderr.write(`quad: ${message}\n`);
+}
+
+/** The API key from the environment, or null after warning (the hook then skips). */
+function readApiKey(env: NodeJS.ProcessEnv): string | null {
+  const apiKey = env.GEMINI_API_KEY ?? "";
+  if (!apiKey) {
+    warn("GEMINI_API_KEY not set; skipping");
+    return null;
+  }
+  if (/["\\\r\n]/.test(apiKey)) {
+    warn("GEMINI_API_KEY contains characters unsafe for curl config; skipping");
+    return null;
+  }
+  return apiKey;
+}
+
+/** Collect the staged diff in `cwd` and generate a draft via the default provider. */
+async function generateDraft(knobs: Knobs, apiKey: string, cwd: string): Promise<Draft | null> {
+  const ctx = collectDiff(knobs, cwd);
+  if (!ctx) return null;
+
+  const prompt = buildPrompt(knobs, ctx);
+  const provider = defaultProvider;
+  const body = provider.buildRequestBody(prompt);
+  const result = await callApi({
+    url: knobs.apiUrl,
+    headers: provider.authHeaders(apiKey),
+    body,
+    timeout: knobs.timeout,
+  });
+  const parsed = provider.parseResponse(
+    result.ok ? result.text : "",
+    result.ok ? "" : result.error,
+  );
+  if (!parsed.msg) {
+    const detail = formatErrorText(parsed.error);
+    warn(`no message generated${detail ? `: ${detail}` : ""}`);
+    return null;
+  }
+
+  const cleaned = cleanResponse(parsed.msg);
+  if (!cleaned) {
+    warn("response contained only formatting noise; skipping");
+    return null;
+  }
+
+  return postprocess(cleaned, DEFAULTS.BODY_WRAP_WIDTH);
+}
+
+/**
+ * Programmatic entry point: generate a commit-message draft for the staged
+ * diff in `cwd` without the prepare-commit-msg argv/message-file machinery.
+ * Returns null on the same conditions the hook skips on (no usable key,
+ * empty staged diff, or no usable response); warnings go to stderr exactly
+ * as in the hook path. Installs no signal traps and writes no files.
+ */
+export async function draftMessage(env: NodeJS.ProcessEnv, cwd: string): Promise<Draft | null> {
+  const apiKey = readApiKey(env);
+  if (apiKey === null) return null;
+  const { knobs, warnings } = resolveKnobs(env);
+  for (const w of warnings) warn(w);
+  return generateDraft(knobs, apiKey, cwd);
 }
 
 async function run(): Promise<void> {
@@ -69,15 +133,8 @@ async function run(): Promise<void> {
     return;
   }
 
-  const apiKey = env.GEMINI_API_KEY ?? "";
-  if (!apiKey) {
-    warn("GEMINI_API_KEY not set; skipping");
-    return;
-  }
-  if (/["\\\r\n]/.test(apiKey)) {
-    warn("GEMINI_API_KEY contains characters unsafe for curl config; skipping");
-    return;
-  }
+  const apiKey = readApiKey(env);
+  if (apiKey === null) return;
 
   const { knobs, warnings } = resolveKnobs(env);
   for (const w of warnings) warn(w);
@@ -86,43 +143,17 @@ async function run(): Promise<void> {
   const run = newRunContext();
   installSignalTraps(run);
 
-  const ctx = collectDiff(knobs);
-  if (!ctx) {
+  const draft = await generateDraft(knobs, apiKey, process.cwd());
+  if (!draft) {
     cleanup(run);
     return;
   }
 
-  const prompt = buildPrompt(knobs, ctx);
-  const provider = defaultProvider;
-  const body = provider.buildRequestBody(prompt);
-  const result = await callApi({
-    url: knobs.apiUrl,
-    headers: provider.authHeaders(apiKey),
-    body,
-    timeout: knobs.timeout,
-  });
-  const parsed = provider.parseResponse(
-    result.ok ? result.text : "",
-    result.ok ? "" : result.error,
-  );
-  if (!parsed.msg) {
-    const detail = formatErrorText(parsed.error);
-    warn(`no message generated${detail ? `: ${detail}` : ""}`);
-    cleanup(run);
-    return;
-  }
-
-  const cleaned = cleanResponse(parsed.msg);
-  if (!cleaned) {
-    warn("response contained only formatting noise; skipping");
-    cleanup(run);
-    return;
-  }
-
-  const draft = postprocess(cleaned, DEFAULTS.BODY_WRAP_WIDTH);
   const written = writeDraft(messageFile, draft.rendered, original, run);
   cleanup(run);
   if (!written.ok) warn("could not write message file; leaving it unchanged");
 }
 
-await run();
+if (import.meta.main) {
+  await run();
+}
