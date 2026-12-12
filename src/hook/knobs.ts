@@ -1,5 +1,7 @@
 /** Canonical knob constants and environment validation for the hook. */
 
+import { geminiProvider } from "./provider";
+
 export const DEFAULTS = {
   DEFAULT_MODEL: "gemini-3.5-flash-lite",
   DEFAULT_MAX_INPUT_TOKENS: 8000,
@@ -121,10 +123,9 @@ export function resolveKnobs(env: NodeJS.ProcessEnv): KnobResult {
     warnings.push(`GEMINI_MODEL '${rawModel}' is not a valid model id; using '${d.DEFAULT_MODEL}'`);
   }
 
-  const baseUrl = "https://generativelanguage.googleapis.com/v1beta/models";
   // Test seam only, documented in README under "Endpoint overrides". A redirected URL
   // receives the full staged diff and the API key header; never set it in production.
-  const apiUrl = env.GEMINI_API_URL ?? `${baseUrl}/${model}:generateContent`;
+  const apiUrl = env.GEMINI_API_URL ?? geminiProvider.buildUrl(model);
 
   return {
     knobs: { model, apiUrl, maxDiffChars, maxInputTokens, timeout, detail, detailText },

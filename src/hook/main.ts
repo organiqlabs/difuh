@@ -7,8 +7,9 @@
 import { collectDiff } from "./diff";
 import { DEFAULTS, printKnobs, resolveKnobs } from "./knobs";
 import { runGit } from "../shared/git";
-import { buildPrompt, buildRequestBody } from "./prompt";
-import { callApi, cleanResponse, formatErrorText, parseResponse } from "./response";
+import { buildPrompt } from "./prompt";
+import { defaultProvider } from "./provider";
+import { callApi, cleanResponse, formatErrorText } from "./response";
 import { postprocess } from "./postprocess";
 import {
   hasContent,
@@ -92,14 +93,18 @@ async function run(): Promise<void> {
   }
 
   const prompt = buildPrompt(knobs, ctx);
-  const body = buildRequestBody(prompt);
+  const provider = defaultProvider;
+  const body = provider.buildRequestBody(prompt);
   const result = await callApi({
     url: knobs.apiUrl,
-    apiKey,
+    headers: provider.authHeaders(apiKey),
     body,
     timeout: knobs.timeout,
   });
-  const parsed = parseResponse(result.ok ? result.text : "", result.ok ? "" : result.error);
+  const parsed = provider.parseResponse(
+    result.ok ? result.text : "",
+    result.ok ? "" : result.error,
+  );
   if (!parsed.msg) {
     const detail = formatErrorText(parsed.error);
     warn(`no message generated${detail ? `: ${detail}` : ""}`);

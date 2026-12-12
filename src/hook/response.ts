@@ -1,6 +1,9 @@
 /** Response parsing, control-character stripping, fence removal, and error text. */
 
 import { emitLines, linesOf } from "./lines";
+import { geminiProvider, type ParsedResponse } from "./provider";
+
+export type { ParsedResponse } from "./provider";
 
 export const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
@@ -8,7 +11,7 @@ export type TransportResult = { ok: true; text: string } | { ok: false; error: s
 
 export type ApiCall = {
   url: string;
-  apiKey: string;
+  headers: Record<string, string>;
   body: string;
   timeout: number;
 };
@@ -21,7 +24,7 @@ export async function callApi(call: ApiCall): Promise<TransportResult> {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-goog-api-key": call.apiKey,
+        ...call.headers,
       },
       body: call.body,
       signal: AbortSignal.timeout(call.timeout * 1000),
@@ -41,30 +44,9 @@ export async function callApi(call: ApiCall): Promise<TransportResult> {
   return { ok: true, text: new TextDecoder().decode(bytes) };
 }
 
-export type ParsedResponse = { msg: string; error: string };
-
 /** jq equivalent: join all candidate part texts; fall back to error.message. */
 export function parseResponse(text: string, transportError = ""): ParsedResponse {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return { msg: "", error: transportError };
-  }
-  const root = parsed as Record<string, unknown> | null;
-  const parts = (root?.candidates as unknown[] | undefined)?.[0];
-  const list = (
-    (parts as Record<string, unknown> | undefined)?.content as Record<string, unknown> | undefined
-  )?.parts;
-  const msg = Array.isArray(list)
-    ? list.map((p) => (p as Record<string, unknown>)?.text ?? "").join("")
-    : "";
-  if (msg) return { msg, error: "" };
-  const err = (root?.error as Record<string, unknown> | undefined)?.message;
-  return {
-    msg: "",
-    error: typeof err === "string" && err ? err : transportError,
-  };
+  return geminiProvider.parseResponse(text, transportError);
 }
 
 /** `tr -d '\000-\010\013-\037\177' | tr '\t' ' '`. */

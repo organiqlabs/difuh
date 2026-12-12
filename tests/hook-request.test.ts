@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { resolveKnobs } from "../src/hook/knobs";
 import { buildPrompt, buildRequestBody } from "../src/hook/prompt";
-import { parseResponse, stripControls, dropLeadingBlankLinesSed } from "../src/hook/response";
+import { defaultProvider, geminiProvider, type ProviderAdapter } from "../src/hook/provider";
+import {
+  callApi,
+  parseResponse,
+  stripControls,
+  dropLeadingBlankLinesSed,
+} from "../src/hook/response";
 import type { DiffContext } from "../src/hook/diff";
 
 const ctx: DiffContext = {
@@ -40,5 +46,73 @@ describe("request assembly", () => {
   test("control characters and fence-only lines are removed", () => {
     expect(stripControls("a\u0007b\tc")).toBe("ab c");
     expect(dropLeadingBlankLinesSed("\n\n  \nmsg\n")).toBe("msg\n");
+  });
+});
+
+describe("provider adapter", () => {
+  test("default adapter is the Gemini adapter and matches byte-for-byte", () => {
+    expect(defaultProvider).toBe(geminiProvider);
+    expect(geminiProvider.buildRequestBody("hello")).toBe(
+      '{"contents":[{"parts":[{"text":"hello"}]}]}',
+    );
+    expect(buildRequestBody("hello")).toBe(geminiProvider.buildRequestBody("hello"));
+    expect(geminiProvider.authHeaders("secret")).toEqual({ "x-goog-api-key": "secret" });
+    expect(geminiProvider.buildUrl("gemini-test-model")).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-test-model:generateContent",
+    );
+    expect(resolveKnobs({}).knobs.apiUrl).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+    );
+    expect(resolveKnobs({ GEMINI_API_URL: "http://localhost/seam" }).knobs.apiUrl).toBe(
+      "http://localhost/seam",
+    );
+  });
+
+  test("default adapter parses exactly like the delegating parseResponse", () => {
+    const joined = '{"candidates":[{"content":{"parts":[{"text":"a"},{"text":"b"}]}}]}';
+    expect(geminiProvider.parseResponse(joined)).toEqual(parseResponse(joined));
+    expect(geminiProvider.parseResponse(joined).msg).toBe("ab");
+    expect(geminiProvider.parseResponse('{"error":{"message":"nope"}}')).toEqual(
+      parseResponse('{"error":{"message":"nope"}}'),
+    );
+    expect(geminiProvider.parseResponse("not json", "boom")).toEqual({
+      msg: "",
+      error: "boom",
+    });
+    expect(geminiProvider.parseResponse("{}", "fallback").error).toBe("fallback");
+  });
+
+  test("a fake adapter drives the transport through its own shapes", async () => {
+    const fake: ProviderAdapter = {
+      name: "fake",
+      buildUrl: (model) => `http://localhost/${model}`,
+      buildRequestBody: (prompt) => JSON.stringify({ prompt }),
+      authHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
+      parseResponse: (text) => ({ msg: text, error: "" }),
+    };
+    let seenAuth: string | null = null;
+    let seenBody = "";
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        seenAuth = req.headers.get("authorization");
+        seenBody = await req.text();
+        return new Response('{"ok":true}');
+      },
+    });
+    try {
+      const result = await callApi({
+        url: `http://localhost:${server.port}/v1/chat`,
+        headers: fake.authHeaders("k"),
+        body: fake.buildRequestBody("hello"),
+        timeout: 5,
+      });
+      expect(result.ok).toBe(true);
+      expect(seenAuth ?? "").toBe("Bearer k");
+      expect(seenBody).toBe('{"prompt":"hello"}');
+      if (result.ok) expect(fake.parseResponse(result.text).msg).toBe('{"ok":true}');
+    } finally {
+      server.stop();
+    }
   });
 });
