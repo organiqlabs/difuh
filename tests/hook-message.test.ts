@@ -1,8 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { cleanDanglingLine, postprocess, wrapText } from "../src/hook/postprocess";
-import { hasContent } from "../src/hook/message";
+import { hasContent, randomSuffix, writeDraft } from "../src/hook/message";
+import { newRunContext } from "../src/hook/signals";
 import { spawnSync } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import {
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { messageFile, runHook, scratchRepo, stage } from "./helpers/repo";
 import { stubApi } from "./helpers/server";
@@ -99,5 +110,98 @@ describe("message handling and post-processing", () => {
 describe("wrapText edge case", () => {
   test("a word longer than the width stands alone", () => {
     expect(wrapText("supercalifragilistic short", 10)).toBe("supercalifragilistic\nshort");
+  });
+});
+
+describe("draft sibling creation", () => {
+  test("the generated suffix is six alphanumerics from a crypto source", () => {
+    const a = randomSuffix();
+    const b = randomSuffix();
+    expect(a).toMatch(/^[A-Za-z0-9]{6}$/);
+    expect(b).toMatch(/^[A-Za-z0-9]{6}$/);
+    expect(a).not.toBe(b);
+  });
+
+  test("a planted symlink at the drawn name is never written through", () => {
+    const base = mkdtempSync(join(tmpdir(), "quad-sibling-symlink-"));
+    try {
+      const msg = join(base, "COMMIT_EDITMSG");
+      writeFileSync(msg, "# original\n");
+      const victim = join(base, "victim.txt");
+      writeFileSync(victim, "untouched\n");
+      symlinkSync(victim, `${msg}.ai-commit.planted`);
+
+      const ctx = newRunContext();
+      const drawn = ["planted", "fresh1"];
+      const result = writeDraft(
+        msg,
+        "feat: x",
+        "# original\n",
+        ctx,
+        () => drawn.shift() ?? "fresh2",
+      );
+
+      expect(result).toEqual({ ok: true });
+      expect(readFileSync(victim, "utf8")).toBe("untouched\n");
+      expect(lstatSync(`${msg}.ai-commit.planted`).isSymbolicLink()).toBe(true);
+      expect(readFileSync(msg, "utf8")).toBe("feat: x\n\n# original\n");
+      expect(ctx.sibling).toBe("");
+      expect(readdirSync(base).filter((n) => n.includes("ai-commit"))).toEqual([
+        "COMMIT_EDITMSG.ai-commit.planted",
+      ]);
+      expect(statSync(msg).mode & 0o777).toBe(0o644);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("a pre-existing file at the drawn name is left intact", () => {
+    const base = mkdtempSync(join(tmpdir(), "quad-sibling-exists-"));
+    try {
+      const msg = join(base, "COMMIT_EDITMSG");
+      writeFileSync(msg, "# original\n");
+      const taken = `${msg}.ai-commit.taken`;
+      writeFileSync(taken, "do not clobber\n");
+
+      const ctx = newRunContext();
+      const drawn = ["taken", "fresh1"];
+      const result = writeDraft(
+        msg,
+        "feat: y",
+        "# original\n",
+        ctx,
+        () => drawn.shift() ?? "fresh2",
+      );
+
+      expect(result).toEqual({ ok: true });
+      expect(readFileSync(taken, "utf8")).toBe("do not clobber\n");
+      expect(readFileSync(msg, "utf8")).toBe("feat: y\n\n# original\n");
+      expect(ctx.sibling).toBe("");
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("exhausting name draws fails without touching the message or squatters", () => {
+    const base = mkdtempSync(join(tmpdir(), "quad-sibling-exhaust-"));
+    try {
+      const msg = join(base, "COMMIT_EDITMSG");
+      writeFileSync(msg, "# original\n");
+      const taken = `${msg}.ai-commit.same`;
+      writeFileSync(taken, "squatter\n");
+
+      const ctx = newRunContext();
+      const result = writeDraft(msg, "feat: z", "# original\n", ctx, () => "same");
+
+      expect(result.ok).toBe(false);
+      expect(readFileSync(taken, "utf8")).toBe("squatter\n");
+      expect(readFileSync(msg, "utf8")).toBe("# original\n");
+      expect(ctx.sibling).toBe("");
+      expect(readdirSync(base).filter((n) => n.includes("ai-commit"))).toEqual([
+        "COMMIT_EDITMSG.ai-commit.same",
+      ]);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });

@@ -410,6 +410,7 @@ ${wrapped}` };
 }
 
 // src/hook/message.ts
+import { randomBytes } from "crypto";
 import {
   accessSync,
   constants,
@@ -446,31 +447,66 @@ function isWritableDir(path) {
 function messageDir(path) {
   return dirname(path);
 }
-var ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+var SUFFIX_LENGTH = 6;
+var SUFFIX_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+var SUFFIX_LIMIT = Math.floor(256 / SUFFIX_ALPHABET.length) * SUFFIX_ALPHABET.length;
+var MAX_SIBLING_ATTEMPTS = 16;
 function randomSuffix() {
   let out = "";
-  for (let i = 0;i < 6; i += 1) {
-    out += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+  while (out.length < SUFFIX_LENGTH) {
+    for (const byte of randomBytes(SUFFIX_LENGTH)) {
+      if (byte >= SUFFIX_LIMIT)
+        continue;
+      out += SUFFIX_ALPHABET[byte % SUFFIX_ALPHABET.length];
+      if (out.length === SUFFIX_LENGTH)
+        break;
+    }
   }
   return out;
 }
-function writeDraft(messagePath, rendered, original, ctx) {
-  const sibling = `${messagePath}.ai-commit.${randomSuffix()}`;
+function isAlreadyExists(error) {
+  return error?.code === "EEXIST";
+}
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function discardSibling(path) {
   try {
-    ctx.sibling = sibling;
-    writeFileSync(sibling, `${rendered}
+    unlinkSync(path);
+  } catch {}
+}
+function writeDraft(messagePath, rendered, original, ctx, suffix = randomSuffix) {
+  const payload = `${rendered}
 
-${original}`, { mode: 420 });
+${original}`;
+  let sibling = "";
+  let created = false;
+  for (let attempt = 0;attempt < MAX_SIBLING_ATTEMPTS; attempt += 1) {
+    sibling = `${messagePath}.ai-commit.${suffix()}`;
+    ctx.sibling = sibling;
+    try {
+      writeFileSync(sibling, payload, { mode: 420, flag: "wx" });
+      created = true;
+      break;
+    } catch (error) {
+      ctx.sibling = "";
+      if (!isAlreadyExists(error)) {
+        discardSibling(sibling);
+        return { ok: false, error: errorMessage(error) };
+      }
+    }
+  }
+  if (!created) {
+    return { ok: false, error: `could not create a unique sibling for '${messagePath}'` };
+  }
+  try {
     chmodSync(sibling, 420);
     renameSync(sibling, messagePath);
     ctx.sibling = "";
     return { ok: true };
   } catch (error) {
-    try {
-      unlinkSync(sibling);
-    } catch {}
-    ctx.sibling = "";
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    discardSibling(sibling);
+    return { ok: false, error: errorMessage(error) };
   }
 }
 function readMessage(path) {
