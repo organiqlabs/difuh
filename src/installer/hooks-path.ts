@@ -97,7 +97,15 @@ export function claimGlobalHooksPath(
   hd: string,
   ctx: HooksPathContext = hooksPathContext(),
 ): ClaimOutcome {
-  if (gitConfig(ctx, ["core.hooksPath"]).ok) return "already-set";
+  const current = gitConfig(ctx, ["core.hooksPath"]);
+  if (current.stdout) return "already-set";
+  // git config exits 1 for an absent key; any other failure means the read failed.
+  if (!current.ok && current.status !== 1) {
+    err(
+      `installed, but could not read global core.hooksPath; run: git config --global core.hooksPath '${hd}'`,
+    );
+    return "failed";
+  }
   if (!gitConfig(ctx, ["core.hooksPath", hd]).ok) {
     err(
       `installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '${hd}'`,

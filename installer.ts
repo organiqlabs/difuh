@@ -51,8 +51,8 @@ import { spawnSync } from "child_process";
 function runGit(args, cwd, env) {
   const r = spawnSync("git", args, { encoding: "utf8", cwd, env });
   if (r.error || r.status !== 0)
-    return { ok: false, stdout: "" };
-  return { ok: true, stdout: r.stdout.replace(/\n+$/, "") };
+    return { ok: false, status: r.status, stdout: "" };
+  return { ok: true, status: 0, stdout: r.stdout.replace(/\n+$/, "") };
 }
 
 // src/installer/hooks-path.ts
@@ -114,8 +114,13 @@ function managedHooksDir(ctx = hooksPathContext()) {
   return gitConfig(ctx, [MANAGED_KEY]).stdout;
 }
 function claimGlobalHooksPath(hd, ctx = hooksPathContext()) {
-  if (gitConfig(ctx, ["core.hooksPath"]).ok)
+  const current = gitConfig(ctx, ["core.hooksPath"]);
+  if (current.stdout)
     return "already-set";
+  if (!current.ok && current.status !== 1) {
+    err(`installed, but could not read global core.hooksPath; run: git config --global core.hooksPath '${hd}'`);
+    return "failed";
+  }
   if (!gitConfig(ctx, ["core.hooksPath", hd]).ok) {
     err(`installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '${hd}'`);
     return "failed";

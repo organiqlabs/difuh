@@ -30,7 +30,7 @@ function sha(path: string): string {
 /** In-memory `git config --global` fake injected into hooks-path as its runner. */
 function fakeGitConfig(
   initial: Record<string, string>,
-  opts: { failSet?: Set<string>; failUnset?: Set<string> } = {},
+  opts: { failSet?: Set<string>; failUnset?: Set<string>; failGet?: Set<string> } = {},
 ) {
   const store = new Map(Object.entries(initial));
   const calls: string[][] = [];
@@ -41,17 +41,20 @@ function fakeGitConfig(
       const rest = args.slice(2); // strip "config", "--global"
       const [a, b] = rest as [string, string];
       if (a === "--unset") {
-        if (opts.failUnset?.has(b)) return { ok: false, stdout: "" };
+        if (opts.failUnset?.has(b)) return { ok: false, status: 128, stdout: "" };
         store.delete(b);
-        return { ok: true, stdout: "" };
+        return { ok: true, status: 0, stdout: "" };
       }
       if (rest.length === 1) {
+        if (opts.failGet?.has(a)) return { ok: false, status: 128, stdout: "" };
         const value = store.get(a);
-        return value === undefined ? { ok: false, stdout: "" } : { ok: true, stdout: value };
+        return value === undefined
+          ? { ok: false, status: 1, stdout: "" }
+          : { ok: true, status: 0, stdout: value };
       }
-      if (opts.failSet?.has(a)) return { ok: false, stdout: "" };
+      if (opts.failSet?.has(a)) return { ok: false, status: 128, stdout: "" };
       store.set(a, b);
-      return { ok: true, stdout: "" };
+      return { ok: true, status: 0, stdout: "" };
     },
   };
   return { ctx, store, calls };
@@ -282,6 +285,13 @@ describe("installer", () => {
     const broken = fakeGitConfig({}, { failSet: new Set(["core.hooksPath"]) });
     expect(claimGlobalHooksPath(hd, broken.ctx)).toBe("failed");
     expect(broken.store.has("core.hooksPath")).toBe(false);
+
+    const unreadable = fakeGitConfig(
+      { "core.hooksPath": "/elsewhere" },
+      { failGet: new Set(["core.hooksPath"]) },
+    );
+    expect(claimGlobalHooksPath(hd, unreadable.ctx)).toBe("failed");
+    expect(unreadable.store.get("core.hooksPath")).toBe("/elsewhere");
   });
 
   test("releaseGlobalHooksPath reports released, kept-other-hooks, not-managed, and failed", () => {

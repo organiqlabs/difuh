@@ -137,8 +137,8 @@ import { spawnSync } from "child_process";
 function runGit(args, cwd, env) {
   const r = spawnSync("git", args, { encoding: "utf8", cwd, env });
   if (r.error || r.status !== 0)
-    return { ok: false, stdout: "" };
-  return { ok: true, stdout: r.stdout.replace(/\n+$/, "") };
+    return { ok: false, status: r.status, stdout: "" };
+  return { ok: true, status: 0, stdout: r.stdout.replace(/\n+$/, "") };
 }
 function runGitBytes(args, cwd) {
   const r = spawnSync("git", args, { cwd });
