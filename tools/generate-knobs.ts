@@ -4,7 +4,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { DEFAULTS, LIMITS } from "../src/hook/knobs";
+import { DEFAULTS, deriveDiffCap, LIMITS } from "../src/hook/knobs";
 import { MAX_RESPONSE_BYTES } from "../src/hook/response";
 import { KNOBS_BEGIN, KNOBS_END, replaceBlock } from "../src/shared/generated";
 
@@ -18,10 +18,7 @@ if (process.argv[2] && !check) {
 }
 
 const d = DEFAULTS;
-const cap = Math.max(
-  d.MIN_DIFF_CHARS,
-  d.DEFAULT_MAX_INPUT_TOKENS * d.CHARS_PER_TOKEN - d.PROMPT_OVERHEAD_CHARS,
-);
+const cap = deriveDiffCap(d.DEFAULT_MAX_INPUT_TOKENS);
 const v: Record<string, string | number> = {
   MODEL: d.DEFAULT_MODEL,
   TOKENS: d.DEFAULT_MAX_INPUT_TOKENS,

@@ -32,6 +32,14 @@ export const LIMITS = {
   STAT_CAP_BYTES: 4000,
 } as const;
 
+/** Derived diff cap for an input-token budget: chars per token minus prompt overhead, floored. */
+export function deriveDiffCap(tokenBudget: number): number {
+  return Math.max(
+    DEFAULTS.MIN_DIFF_CHARS,
+    tokenBudget * DEFAULTS.CHARS_PER_TOKEN - DEFAULTS.PROMPT_OVERHEAD_CHARS,
+  );
+}
+
 /** The stable, side-effect-free reader used by tooling and the test suite. */
 export function printKnobs(write: (s: string) => void): void {
   for (const [name, value] of Object.entries(DEFAULTS)) {
@@ -82,10 +90,7 @@ export function resolveKnobs(env: NodeJS.ProcessEnv): KnobResult {
     LIMITS.MAX_DIGITS_TOKENS,
     d.DEFAULT_MAX_INPUT_TOKENS,
   );
-  const tokenDerived = Math.max(
-    d.MIN_DIFF_CHARS,
-    maxInputTokens * d.CHARS_PER_TOKEN - d.PROMPT_OVERHEAD_CHARS,
-  );
+  const tokenDerived = deriveDiffCap(maxInputTokens);
   let maxDiffChars = tokenDerived;
   if (env.GEMINI_MAX_DIFF_CHARS) {
     maxDiffChars = validateUint(env.GEMINI_MAX_DIFF_CHARS, LIMITS.MAX_DIGITS_DIFF, tokenDerived);

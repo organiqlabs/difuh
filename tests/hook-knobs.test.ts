@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULTS, resolveKnobs, validateUint } from "../src/hook/knobs";
+import { DEFAULTS, deriveDiffCap, resolveKnobs, validateUint } from "../src/hook/knobs";
 import { messageFile, runHook, scratchRepo } from "./helpers/repo";
 
 describe("knob constants and validation", () => {
@@ -31,7 +31,20 @@ describe("knob constants and validation", () => {
       GEMINI_MAX_INPUT_TOKENS: "1000",
       GEMINI_MAX_DIFF_CHARS: "99999",
     }).knobs;
-    expect(b.maxDiffChars).toBe(Math.max(2000, 1000 * 3 - 6000));
+    expect(b.maxDiffChars).toBe(deriveDiffCap(1000));
+    expect(resolveKnobs({}).knobs.maxDiffChars).toBe(
+      deriveDiffCap(DEFAULTS.DEFAULT_MAX_INPUT_TOKENS),
+    );
+  });
+
+  test("deriveDiffCap uses the canonical knob constants and floor", () => {
+    expect(deriveDiffCap(1000)).toBe(
+      Math.max(
+        DEFAULTS.MIN_DIFF_CHARS,
+        1000 * DEFAULTS.CHARS_PER_TOKEN - DEFAULTS.PROMPT_OVERHEAD_CHARS,
+      ),
+    );
+    expect(deriveDiffCap(0)).toBe(DEFAULTS.MIN_DIFF_CHARS);
   });
 
   test("invalid model and detail level warn and fall back", async () => {
