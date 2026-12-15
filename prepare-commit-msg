@@ -206,7 +206,7 @@ ${stat}`;
   let branch = runGit(["branch", "--show-current"], cwd).stdout;
   if (!branch) {
     branch = runGit(["rev-parse", "--abbrev-ref", "HEAD"], cwd).stdout;
-    if (!branch || branch === "HEAD" || branch === "(detached)") {
+    if (!branch || branch === "HEAD") {
       const short = runGit(["rev-parse", "--short", "HEAD"], cwd).stdout;
       if (short)
         branch = `detached at ${short}`;
