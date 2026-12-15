@@ -1,6 +1,7 @@
 /** Security invariants for the rewritten hook. */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isExcluded, parseRegistry } from "../../src/shared/registry";
 import { messageFile, runHook, scratchRepo, stage } from "../helpers/repo";
@@ -34,7 +35,38 @@ describe("security invariants", () => {
     }
   });
 
-  test("the API key never appears in argv", () => {
+  test("the API key goes in a request header and never appears in argv", async () => {
+    const stub = stubApi();
+    const s = scratchRepo("security-argv");
+    const shimDir = mkdtempSync(join(tmpdir(), "quad-argv-"));
+    const bin = join(shimDir, "bin");
+    const argvLog = join(shimDir, "argv.log");
+    const key = "secret-key-not-in-argv";
+    try {
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, "bun"),
+        `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> '${argvLog}'\nexec '${process.execPath}' "$@"\n`,
+      );
+      chmodSync(join(bin, "bun"), 0o755);
+      stage(s, "a.txt", "x\n");
+      const msg = messageFile(s);
+      const r = await runHook(s, [msg], {
+        GEMINI_API_KEY: key,
+        GEMINI_API_URL: stub.url,
+        PATH: `${bin}:${s.env.PATH ?? ""}`,
+      });
+      expect(r.code).toBe(0);
+      expect(stub.keys[0]).toBe(key);
+      expect(readFileSync(argvLog, "utf8")).not.toContain(key);
+    } finally {
+      stub.stop();
+      s.cleanup();
+      rmSync(shimDir, { recursive: true, force: true });
+    }
+  });
+
+  test("published bundle keeps no legacy curl key flag (static regression guard)", () => {
     const hook = readFileSync(join(root, "prepare-commit-msg"), "utf8");
     expect(hook).not.toContain("--api-key");
     expect(hook).not.toContain("x-goog-api-key: ${GEMINI_API_KEY}");
