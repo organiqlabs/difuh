@@ -55,34 +55,6 @@ var EXCLUDES = [
   ":(exclude,icase)*.map"
 ];
 
-// src/hook/provider.ts
-var geminiProvider = {
-  name: "gemini",
-  buildUrl: (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-  buildRequestBody: (prompt) => JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-  authHeaders: (apiKey) => ({ "x-goog-api-key": apiKey }),
-  parseResponse: (text, transportError = "") => {
-    let parsed;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return { msg: "", error: transportError };
-    }
-    const root = parsed;
-    const parts = root?.candidates?.[0];
-    const list = parts?.content?.parts;
-    const msg = Array.isArray(list) ? list.map((p) => p?.text ?? "").join("") : "";
-    if (msg)
-      return { msg, error: "" };
-    const err = root?.error?.message;
-    return {
-      msg: "",
-      error: typeof err === "string" && err ? err : transportError
-    };
-  }
-};
-var defaultProvider = geminiProvider;
-
 // src/hook/knobs.ts
 var DEFAULTS = {
   DEFAULT_MODEL: "gemini-3.5-flash-lite",
@@ -153,7 +125,7 @@ function resolveKnobs(env) {
   if (!modelValid) {
     warnings.push(`GEMINI_MODEL '${rawModel}' is not a valid model id; using '${d.DEFAULT_MODEL}'`);
   }
-  const apiUrl = env.GEMINI_API_URL ?? geminiProvider.buildUrl(model);
+  const apiUrl = env.GEMINI_API_URL;
   return {
     knobs: { model, apiUrl, maxDiffChars, maxInputTokens, timeout, detail, detailText },
     warnings
@@ -240,6 +212,34 @@ ${stat}`;
   const recent = runGit(["log", "-5", "--pretty=format:%s"], cwd).stdout;
   return { diff, note, stat, branch, recent };
 }
+
+// src/hook/provider.ts
+var geminiProvider = {
+  name: "gemini",
+  buildUrl: (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+  buildRequestBody: (prompt) => JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+  authHeaders: (apiKey) => ({ "x-goog-api-key": apiKey }),
+  parseResponse: (text, transportError = "") => {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { msg: "", error: transportError };
+    }
+    const root = parsed;
+    const parts = root?.candidates?.[0];
+    const list = parts?.content?.parts;
+    const msg = Array.isArray(list) ? list.map((p) => p?.text ?? "").join("") : "";
+    if (msg)
+      return { msg, error: "" };
+    const err = root?.error?.message;
+    return {
+      msg: "",
+      error: typeof err === "string" && err ? err : transportError
+    };
+  }
+};
+var defaultProvider = geminiProvider;
 
 // src/hook/prompt.ts
 function buildPrompt(knobs, ctx) {
@@ -567,7 +567,7 @@ async function generateDraft(knobs, apiKey, cwd) {
   const provider = defaultProvider;
   const body = provider.buildRequestBody(prompt);
   const result = await callApi({
-    url: knobs.apiUrl,
+    url: knobs.apiUrl ?? provider.buildUrl(knobs.model),
     headers: provider.authHeaders(apiKey),
     body,
     timeout: knobs.timeout

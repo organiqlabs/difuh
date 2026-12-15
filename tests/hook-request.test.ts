@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { resolveKnobs } from "../src/hook/knobs";
+import { DEFAULTS, resolveKnobs } from "../src/hook/knobs";
 import { buildPrompt, buildRequestBody } from "../src/hook/prompt";
 import { defaultProvider, geminiProvider, type ProviderAdapter } from "../src/hook/provider";
 import {
@@ -60,9 +60,10 @@ describe("provider adapter", () => {
     expect(geminiProvider.buildUrl("gemini-test-model")).toBe(
       "https://generativelanguage.googleapis.com/v1beta/models/gemini-test-model:generateContent",
     );
-    expect(resolveKnobs({}).knobs.apiUrl).toBe(
+    expect(geminiProvider.buildUrl(DEFAULTS.DEFAULT_MODEL)).toBe(
       "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
     );
+    expect(resolveKnobs({}).knobs.apiUrl).toBeUndefined();
     expect(resolveKnobs({ GEMINI_API_URL: "http://localhost/seam" }).knobs.apiUrl).toBe(
       "http://localhost/seam",
     );

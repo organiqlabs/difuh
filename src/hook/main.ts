@@ -55,7 +55,7 @@ async function generateDraft(knobs: Knobs, apiKey: string, cwd: string): Promise
   const provider = defaultProvider;
   const body = provider.buildRequestBody(prompt);
   const result = await callApi({
-    url: knobs.apiUrl,
+    url: knobs.apiUrl ?? provider.buildUrl(knobs.model),
     headers: provider.authHeaders(apiKey),
     body,
     timeout: knobs.timeout,

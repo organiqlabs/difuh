@@ -1,7 +1,5 @@
 /** Canonical knob constants and environment validation for the hook. */
 
-import { geminiProvider } from "./provider";
-
 export const DEFAULTS = {
   DEFAULT_MODEL: "gemini-3.5-flash-lite",
   DEFAULT_MAX_INPUT_TOKENS: 8000,
@@ -59,7 +57,8 @@ export type DetailLevel = "minimal" | "standard" | "detailed";
 
 export type Knobs = {
   model: string;
-  apiUrl: string;
+  /** Test-seam override (`GEMINI_API_URL`); the provider adapter builds the default URL. */
+  apiUrl: string | undefined;
   maxDiffChars: number;
   maxInputTokens: number;
   timeout: number;
@@ -125,7 +124,8 @@ export function resolveKnobs(env: NodeJS.ProcessEnv): KnobResult {
 
   // Test seam only, documented in README under "Endpoint overrides". A redirected URL
   // receives the full staged diff and the API key header; never set it in production.
-  const apiUrl = env.GEMINI_API_URL ?? geminiProvider.buildUrl(model);
+  // When unset, the active provider adapter builds the endpoint in generateDraft.
+  const apiUrl = env.GEMINI_API_URL;
 
   return {
     knobs: { model, apiUrl, maxDiffChars, maxInputTokens, timeout, detail, detailText },
