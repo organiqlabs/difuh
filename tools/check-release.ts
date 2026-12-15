@@ -7,11 +7,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { publishedSum, sha256File } from "../src/installer/checksum";
+import { publishedSum, rawBase, sha256File } from "../src/installer/checksum";
 import { run } from "./shared-run";
 
 const root = resolve(import.meta.dir, "..");
-const RAW_URL = "https://raw.githubusercontent.com/organiqlabs/quad";
 const ARTIFACTS = ["checksums.txt", "install.sh", "prepare-commit-msg", "installer.ts"] as const;
 const BUNDLES = ["prepare-commit-msg", "install.sh", "installer.ts"] as const;
 
@@ -31,7 +30,10 @@ function main(): number {
 
   const tmp = mkdtempSync(join(tmpdir(), "quad-release-"));
   try {
-    const base = `${RAW_URL}/${tag}`;
+    // Derive the base from the release repo literal in src/installer/checksum.ts
+    // (rewritten by bump-release --repo), not a pinned copy, and ignore ambient
+    // download overrides: the gate verifies the published tag, not a redirect.
+    const base = rawBase({ QUAD_TAG: tag });
     for (const file of ARTIFACTS) {
       const code = run("curl", [
         "-fsSL",
