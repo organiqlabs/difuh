@@ -20,7 +20,7 @@ import {
   releaseGlobalHooksPath,
   type HooksPathContext,
 } from "../src/installer/hooks-path";
-import { discoverRepos, parseArgs } from "../src/installer/main";
+import { discoverRepos, parseArgs, prepareDestination } from "../src/installer/main";
 import { ROOT, scratchRepo } from "./helpers/repo";
 import { installCurlStub, stubArtifacts } from "./helpers/server";
 
@@ -127,6 +127,79 @@ describe("parseArgs", () => {
     expect(parseArgs(["--global", "--dir", "/tmp/x"])).toEqual({
       type: "error",
       message: "--global cannot be combined with --dir/--all",
+    });
+  });
+});
+
+describe("prepareDestination", () => {
+  test("missing destination proceeds without backup or note", () => {
+    expect(
+      prepareDestination(
+        { exists: false, matchesPublished: false, isQuadHook: false },
+        false,
+        "repo",
+        "ts",
+      ),
+    ).toEqual({ proceed: true, backup: false, note: null });
+  });
+
+  test("matching checksum without --force proceeds with the refresh note", () => {
+    expect(
+      prepareDestination(
+        { exists: true, matchesPublished: true, isQuadHook: true },
+        false,
+        "repo",
+        "ts",
+      ),
+    ).toEqual({
+      proceed: true,
+      backup: false,
+      note: "repo: already at v1.0.2; refreshing anyway\n",
+    });
+  });
+
+  test("existing quad hook backs up and upgrades", () => {
+    expect(
+      prepareDestination(
+        { exists: true, matchesPublished: false, isQuadHook: true },
+        false,
+        "repo",
+        "ts",
+      ),
+    ).toEqual({
+      proceed: true,
+      backup: true,
+      note: "repo: existing quad hook backed up to prepare-commit-msg.bak.ts; upgrading to v1.0.2\n",
+    });
+  });
+
+  test("forced non-quad hook backs up without the upgrade note", () => {
+    expect(
+      prepareDestination(
+        { exists: true, matchesPublished: false, isQuadHook: false },
+        true,
+        "repo",
+        "ts",
+      ),
+    ).toEqual({
+      proceed: true,
+      backup: true,
+      note: "repo: existing hook backed up to prepare-commit-msg.bak.ts\n",
+    });
+  });
+
+  test("mismatch without --force refuses with the exact error", () => {
+    expect(
+      prepareDestination(
+        { exists: true, matchesPublished: false, isQuadHook: false },
+        false,
+        "repo",
+        "ts",
+      ),
+    ).toEqual({
+      proceed: false,
+      error:
+        "repo: prepare-commit-msg checksum differs from the published v1.0.2 hook; refusing to overwrite without --force (--force backs up first)",
     });
   });
 });

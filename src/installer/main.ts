@@ -154,6 +154,54 @@ export function discoverRepos(opts: Options, ctx: HooksPathContext): string[] {
     .sort();
 }
 
+/** Snapshot of the destination hook used by the pure overwrite decision. */
+export type DestinationState = {
+  exists: boolean;
+  matchesPublished: boolean;
+  isQuadHook: boolean;
+};
+
+/**
+ * Pure overwrite policy: decide whether to proceed, back up the existing hook,
+ * and which message to print. File I/O stays in `installOne`.
+ */
+export type DestinationPlan =
+  { proceed: true; backup: boolean; note: string | null } | { proceed: false; error: string };
+
+export function prepareDestination(
+  state: DestinationState,
+  force: boolean,
+  label: string,
+  ts: string,
+): DestinationPlan {
+  if (!state.exists) return { proceed: true, backup: false, note: null };
+  if (state.matchesPublished && !force) {
+    return {
+      proceed: true,
+      backup: false,
+      note: `${label}: already at ${TAG}; refreshing anyway\n`,
+    };
+  }
+  if (state.isQuadHook) {
+    return {
+      proceed: true,
+      backup: true,
+      note: `${label}: existing quad hook backed up to ${HOOK_NAME}.bak.${ts}; upgrading to ${TAG}\n`,
+    };
+  }
+  if (force) {
+    return {
+      proceed: true,
+      backup: true,
+      note: `${label}: existing hook backed up to ${HOOK_NAME}.bak.${ts}\n`,
+    };
+  }
+  return {
+    proceed: false,
+    error: `${label}: ${HOOK_NAME} checksum differs from the published ${TAG} hook; refusing to overwrite without --force (--force backs up first)`,
+  };
+}
+
 function beforeTs(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
@@ -225,24 +273,23 @@ function installOne(
   const dest = `${hd}/${HOOK_NAME}`;
   const ts = beforeTs();
 
-  if (existsSync(dest)) {
-    if (sha256File(dest) === hookSum && !force) {
-      process.stdout.write(`${label}: already at ${TAG}; refreshing anyway\n`);
-    } else if (looksLikeQuadHook(dest)) {
-      copyFileSync(dest, `${dest}.bak.${ts}`);
-      process.stdout.write(
-        `${label}: existing quad hook backed up to ${HOOK_NAME}.bak.${ts}; upgrading to ${TAG}\n`,
-      );
-    } else if (force) {
-      copyFileSync(dest, `${dest}.bak.${ts}`);
-      process.stdout.write(`${label}: existing hook backed up to ${HOOK_NAME}.bak.${ts}\n`);
-    } else {
-      err(
-        `${label}: ${HOOK_NAME} checksum differs from the published ${TAG} hook; refusing to overwrite without --force (--force backs up first)`,
-      );
-      return false;
-    }
+  const exists = existsSync(dest);
+  const plan = prepareDestination(
+    {
+      exists,
+      matchesPublished: exists && sha256File(dest) === hookSum,
+      isQuadHook: exists && looksLikeQuadHook(dest),
+    },
+    force,
+    label,
+    ts,
+  );
+  if (!plan.proceed) {
+    err(plan.error);
+    return false;
   }
+  if (plan.backup) copyFileSync(dest, `${dest}.bak.${ts}`);
+  if (plan.note) process.stdout.write(plan.note);
 
   try {
     mkdirSync(hd, { recursive: true });

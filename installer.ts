@@ -278,6 +278,38 @@ function discoverRepos(opts, ctx) {
   }
   return [...roots].filter((d) => ctx.runGit(["-C", d, "rev-parse", "--git-path", "hooks"]).stdout !== "").sort();
 }
+function prepareDestination(state, force, label, ts) {
+  if (!state.exists)
+    return { proceed: true, backup: false, note: null };
+  if (state.matchesPublished && !force) {
+    return {
+      proceed: true,
+      backup: false,
+      note: `${label}: already at ${TAG}; refreshing anyway
+`
+    };
+  }
+  if (state.isQuadHook) {
+    return {
+      proceed: true,
+      backup: true,
+      note: `${label}: existing quad hook backed up to ${HOOK_NAME}.bak.${ts}; upgrading to ${TAG}
+`
+    };
+  }
+  if (force) {
+    return {
+      proceed: true,
+      backup: true,
+      note: `${label}: existing hook backed up to ${HOOK_NAME}.bak.${ts}
+`
+    };
+  }
+  return {
+    proceed: false,
+    error: `${label}: ${HOOK_NAME} checksum differs from the published ${TAG} hook; refusing to overwrite without --force (--force backs up first)`
+  };
+}
 function beforeTs() {
   const d = new Date;
   const p = (n) => String(n).padStart(2, "0");
@@ -332,23 +364,20 @@ function installOne(kind, target, hookSum, force, downloaded, ctx) {
   const label = kind === "global" ? "global" : target;
   const dest = `${hd}/${HOOK_NAME}`;
   const ts = beforeTs();
-  if (existsSync2(dest)) {
-    if (sha256File(dest) === hookSum && !force) {
-      process.stdout.write(`${label}: already at ${TAG}; refreshing anyway
-`);
-    } else if (looksLikeQuadHook(dest)) {
-      copyFileSync(dest, `${dest}.bak.${ts}`);
-      process.stdout.write(`${label}: existing quad hook backed up to ${HOOK_NAME}.bak.${ts}; upgrading to ${TAG}
-`);
-    } else if (force) {
-      copyFileSync(dest, `${dest}.bak.${ts}`);
-      process.stdout.write(`${label}: existing hook backed up to ${HOOK_NAME}.bak.${ts}
-`);
-    } else {
-      err(`${label}: ${HOOK_NAME} checksum differs from the published ${TAG} hook; refusing to overwrite without --force (--force backs up first)`);
-      return false;
-    }
+  const exists = existsSync2(dest);
+  const plan = prepareDestination({
+    exists,
+    matchesPublished: exists && sha256File(dest) === hookSum,
+    isQuadHook: exists && looksLikeQuadHook(dest)
+  }, force, label, ts);
+  if (!plan.proceed) {
+    err(plan.error);
+    return false;
   }
+  if (plan.backup)
+    copyFileSync(dest, `${dest}.bak.${ts}`);
+  if (plan.note)
+    process.stdout.write(plan.note);
   try {
     mkdirSync(hd, { recursive: true });
   } catch {
@@ -455,5 +484,6 @@ if (import.meta.main) {
 export {
   discoverRepos,
   parseArgs,
+  prepareDestination,
   run
 };
