@@ -1,13 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULTS, resolveKnobs } from "../src/hook/knobs";
-import { buildPrompt, buildRequestBody } from "../src/hook/prompt";
+import { buildPrompt } from "../src/hook/prompt";
 import { defaultProvider, geminiProvider, type ProviderAdapter } from "../src/hook/provider";
-import {
-  callApi,
-  parseResponse,
-  stripControls,
-  dropLeadingBlankLinesSed,
-} from "../src/hook/response";
+import { callApi, stripControls, dropLeadingBlankLinesSed } from "../src/hook/response";
 import type { DiffContext } from "../src/hook/diff";
 
 const ctx: DiffContext = {
@@ -29,7 +24,7 @@ describe("request assembly", () => {
   });
 
   test("request body is the jq-equivalent shape", () => {
-    const body = JSON.parse(buildRequestBody("hello")) as {
+    const body = JSON.parse(geminiProvider.buildRequestBody("hello")) as {
       contents: { parts: { text: string }[] }[];
     };
     expect(body).toEqual({ contents: [{ parts: [{ text: "hello" }] }] });
@@ -37,10 +32,12 @@ describe("request assembly", () => {
 
   test("response extraction joins candidate parts and prefers error.message", () => {
     expect(
-      parseResponse('{"candidates":[{"content":{"parts":[{"text":"a"},{"text":"b"}]}}]}').msg,
+      geminiProvider.parseResponse(
+        '{"candidates":[{"content":{"parts":[{"text":"a"},{"text":"b"}]}}]}',
+      ).msg,
     ).toBe("ab");
-    expect(parseResponse('{"error":{"message":"nope"}}').error).toBe("nope");
-    expect(parseResponse("not json").msg).toBe("");
+    expect(geminiProvider.parseResponse('{"error":{"message":"nope"}}').error).toBe("nope");
+    expect(geminiProvider.parseResponse("not json").msg).toBe("");
   });
 
   test("control characters and fence-only lines are removed", () => {
@@ -55,7 +52,6 @@ describe("provider adapter", () => {
     expect(geminiProvider.buildRequestBody("hello")).toBe(
       '{"contents":[{"parts":[{"text":"hello"}]}]}',
     );
-    expect(buildRequestBody("hello")).toBe(geminiProvider.buildRequestBody("hello"));
     expect(geminiProvider.authHeaders("secret")).toEqual({ "x-goog-api-key": "secret" });
     expect(geminiProvider.buildUrl("gemini-test-model")).toBe(
       "https://generativelanguage.googleapis.com/v1beta/models/gemini-test-model:generateContent",
@@ -69,13 +65,14 @@ describe("provider adapter", () => {
     );
   });
 
-  test("default adapter parses exactly like the delegating parseResponse", () => {
+  test("default adapter parses candidates and falls back to error.message", () => {
     const joined = '{"candidates":[{"content":{"parts":[{"text":"a"},{"text":"b"}]}}]}';
-    expect(geminiProvider.parseResponse(joined)).toEqual(parseResponse(joined));
+    expect(geminiProvider.parseResponse(joined)).toEqual({ msg: "ab", error: "" });
     expect(geminiProvider.parseResponse(joined).msg).toBe("ab");
-    expect(geminiProvider.parseResponse('{"error":{"message":"nope"}}')).toEqual(
-      parseResponse('{"error":{"message":"nope"}}'),
-    );
+    expect(geminiProvider.parseResponse('{"error":{"message":"nope"}}')).toEqual({
+      msg: "",
+      error: "nope",
+    });
     expect(geminiProvider.parseResponse("not json", "boom")).toEqual({
       msg: "",
       error: "boom",

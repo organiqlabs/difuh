@@ -213,6 +213,30 @@ ${stat}`;
   return { diff, note, stat, branch, recent };
 }
 
+// src/hook/prompt.ts
+function buildPrompt(knobs, ctx) {
+  const lines = [
+    "A commit message is permanent technical documentation. Make a well formatted commit with a",
+    `**wrapped, meaningful Subject~${DEFAULTS.SUBJECT_WRAP_WIDTH} line & Body~${DEFAULTS.BODY_WRAP_WIDTH}; follow the required detail level below for structure**`,
+    "",
+    `Required detail level (${knobs.detail}): ${knobs.detailText}`,
+    "",
+    `Branch: ${ctx.branch}`,
+    "Recent commit subjects (match their style where sensible):",
+    ctx.recent,
+    "",
+    "Diff stat:",
+    ctx.stat,
+    "",
+    "Staged diff:",
+    ctx.diff,
+    ctx.note
+  ];
+  return `${lines.join(`
+`)}
+`;
+}
+
 // src/hook/provider.ts
 var geminiProvider = {
   name: "gemini",
@@ -240,30 +264,6 @@ var geminiProvider = {
   }
 };
 var defaultProvider = geminiProvider;
-
-// src/hook/prompt.ts
-function buildPrompt(knobs, ctx) {
-  const lines = [
-    "A commit message is permanent technical documentation. Make a well formatted commit with a",
-    `**wrapped, meaningful Subject~${DEFAULTS.SUBJECT_WRAP_WIDTH} line & Body~${DEFAULTS.BODY_WRAP_WIDTH}; follow the required detail level below for structure**`,
-    "",
-    `Required detail level (${knobs.detail}): ${knobs.detailText}`,
-    "",
-    `Branch: ${ctx.branch}`,
-    "Recent commit subjects (match their style where sensible):",
-    ctx.recent,
-    "",
-    "Diff stat:",
-    ctx.stat,
-    "",
-    "Staged diff:",
-    ctx.diff,
-    ctx.note
-  ];
-  return `${lines.join(`
-`)}
-`;
-}
 
 // src/hook/lines.ts
 function linesOf(s) {

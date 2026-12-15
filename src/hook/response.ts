@@ -1,9 +1,6 @@
 /** Response parsing, control-character stripping, fence removal, and error text. */
 
 import { emitLines, linesOf } from "./lines";
-import { geminiProvider, type ParsedResponse } from "./provider";
-
-export type { ParsedResponse } from "./provider";
 
 export const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
@@ -42,11 +39,6 @@ export async function callApi(call: ApiCall): Promise<TransportResult> {
     return { ok: false, error: "response larger than 10 MiB" };
   }
   return { ok: true, text: new TextDecoder().decode(bytes) };
-}
-
-/** jq equivalent: join all candidate part texts; fall back to error.message. */
-export function parseResponse(text: string, transportError = ""): ParsedResponse {
-  return geminiProvider.parseResponse(text, transportError);
 }
 
 /** `tr -d '\000-\010\013-\037\177' | tr '\t' ' '`. */

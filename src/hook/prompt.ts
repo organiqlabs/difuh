@@ -2,7 +2,6 @@
  * with repository content except through explicit whole-value slots. */
 
 import { DEFAULTS, type Knobs } from "./knobs";
-import { geminiProvider } from "./provider";
 import type { DiffContext } from "./diff";
 
 export function buildPrompt(knobs: Knobs, ctx: DiffContext): string {
@@ -24,9 +23,4 @@ export function buildPrompt(knobs: Knobs, ctx: DiffContext): string {
     ctx.note,
   ];
   return `${lines.join("\n")}\n`;
-}
-
-/** The request body the reference sends: {"contents":[{"parts":[{"text":prompt}]}]}. */
-export function buildRequestBody(prompt: string): string {
-  return geminiProvider.buildRequestBody(prompt);
 }
