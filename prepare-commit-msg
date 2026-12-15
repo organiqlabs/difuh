@@ -547,6 +547,12 @@ function warn(message) {
   process.stderr.write(`quad: ${message}
 `);
 }
+function gitAvailable() {
+  if (runGit(["--version"]).ok)
+    return true;
+  warn("'git' not found; skipping");
+  return false;
+}
 function readApiKey(env) {
   const apiKey = env.GEMINI_API_KEY ?? "";
   if (!apiKey) {
@@ -586,6 +592,8 @@ async function generateDraft(knobs, apiKey, cwd) {
   return postprocess(cleaned, DEFAULTS.BODY_WRAP_WIDTH);
 }
 async function draftMessage(env, cwd) {
+  if (!gitAvailable())
+    return null;
   const apiKey = readApiKey(env);
   if (apiKey === null)
     return null;
@@ -609,10 +617,8 @@ async function run() {
     warn(`message file '${messageFile}' not readable (missing, not a regular file, or no permission); skipping`);
     return;
   }
-  if (!runGit(["--version"]).ok) {
-    warn("'git' not found; skipping");
+  if (!gitAvailable())
     return;
-  }
   let original;
   try {
     original = readMessage(messageFile);

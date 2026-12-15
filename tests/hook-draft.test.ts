@@ -63,6 +63,36 @@ describe("programmatic draft API", () => {
     }
   });
 
+  test("draftMessage warns instead of returning silently when git is missing", async () => {
+    const s = scratchRepo("draft-nogit");
+    try {
+      stage(s, "a.txt", "x\n");
+      const probe = join(s.dir, "probe.ts");
+      writeFileSync(
+        probe,
+        `import { draftMessage } from ${JSON.stringify(MAIN)};\n` +
+          `const d = await draftMessage({ GEMINI_API_KEY: "k" } as NodeJS.ProcessEnv, ${JSON.stringify(s.dir)});\n` +
+          `console.log(d === null ? "null" : "draft");\n`,
+      );
+      const proc = Bun.spawn([process.execPath, probe], {
+        cwd: s.dir,
+        env: { ...s.env, PATH: "/nonexistent", GEMINI_API_KEY: "" } as Record<string, string>,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      expect(code).toBe(0);
+      expect(stdout.trim()).toBe("null");
+      expect(stderr).toContain("'git' not found; skipping");
+    } finally {
+      s.cleanup();
+    }
+  });
+
   test("draftMessage returns null without an API key", async () => {
     const s = scratchRepo("draft-nokey");
     try {

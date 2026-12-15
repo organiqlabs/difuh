@@ -32,6 +32,17 @@ function warn(message: string): void {
   process.stderr.write(`quad: ${message}\n`);
 }
 
+/**
+ * The hook and the programmatic path only shell out to git. The reference guarded
+ * nine tools; the rest are no longer used, and guarding a tool the hook never runs
+ * would be false: the guard could only ever fire spuriously or mask a real absence.
+ */
+function gitAvailable(): boolean {
+  if (runGit(["--version"]).ok) return true;
+  warn("'git' not found; skipping");
+  return false;
+}
+
 /** The API key from the environment, or null after warning (the hook then skips). */
 function readApiKey(env: NodeJS.ProcessEnv): string | null {
   const apiKey = env.GEMINI_API_KEY ?? "";
@@ -87,6 +98,7 @@ async function generateDraft(knobs: Knobs, apiKey: string, cwd: string): Promise
  * as in the hook path. Installs no signal traps and writes no files.
  */
 export async function draftMessage(env: NodeJS.ProcessEnv, cwd: string): Promise<Draft | null> {
+  if (!gitAvailable()) return null;
   const apiKey = readApiKey(env);
   if (apiKey === null) return null;
   const { knobs, warnings } = resolveKnobs(env);
@@ -111,13 +123,7 @@ async function run(): Promise<void> {
     return;
   }
 
-  // The TypeScript hook only shells out to git. The reference guarded nine tools;
-  // the rest are no longer used, and guarding a tool the hook never runs would be
-  // false: the guard could only ever fire spuriously or mask a real absence.
-  if (!runGit(["--version"]).ok) {
-    warn("'git' not found; skipping");
-    return;
-  }
+  if (!gitAvailable()) return;
 
   let original: string;
   try {
