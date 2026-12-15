@@ -1,10 +1,10 @@
 /** Differential parity: the frozen bash hook and the Bun rewrite on the same fixture. */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOOK, REFERENCE_HOOK, messageFile, scratchRepo, stage } from "../helpers/repo";
-import { stubApi } from "../helpers/server";
+import { installCurlStub, stubApi } from "../helpers/server";
 
 const RESPONSE = {
   candidates: [
@@ -22,14 +22,8 @@ const RESPONSE = {
 
 function referenceRun(repo: string, msg: string, bodyOut: string) {
   const bin = join(repo, "stubbin");
-  mkdirSync(bin, { recursive: true });
-  const curl = join(bin, "curl");
-  // The reference passes -d @file; capture whichever argument ends in body.json.
-  writeFileSync(
-    curl,
-    `#!/usr/bin/env bash\nprev=""\nfor a in "$@"; do\n  case "$prev" in -d) cp "\${a#@}" "${bodyOut}" 2>/dev/null || true ;; esac\n  prev="$a"\ndone\ncat <<'JSON'\n${JSON.stringify(RESPONSE)}\nJSON\n`,
-  );
-  spawnSync("chmod", ["+x", curl]);
+  // The reference passes -d @file; capture the body and print the response.
+  installCurlStub(bin, { captureBody: { path: bodyOut, response: RESPONSE } });
   const r = spawnSync(REFERENCE_HOOK, [msg], {
     cwd: repo,
     env: {

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -23,10 +22,7 @@ import {
 } from "../src/installer/hooks-path";
 import { discoverRepos, parseArgs } from "../src/installer/main";
 import { ROOT, scratchRepo } from "./helpers/repo";
-
-function sha(path: string): string {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
-}
+import { installCurlStub, stubArtifacts } from "./helpers/server";
 
 /** In-memory `git config --global` fake injected into hooks-path as its runner. */
 function fakeGitConfig(
@@ -65,19 +61,6 @@ function fakeGitConfig(
   return { ctx, store, calls, errors };
 }
 
-function servePublished() {
-  const hook = readFileSync(join(ROOT, "prepare-commit-msg"));
-  const sums = `${sha(join(ROOT, "prepare-commit-msg"))}  prepare-commit-msg\n`;
-  return Bun.serve({
-    port: 0,
-    fetch(req) {
-      if (req.url.endsWith("checksums.txt")) return new Response(sums);
-      if (req.url.endsWith("prepare-commit-msg")) return new Response(hook);
-      return new Response("not found", { status: 404 });
-    },
-  });
-}
-
 async function runInstaller(
   s: ReturnType<typeof scratchRepo>,
   url: string,
@@ -95,21 +78,6 @@ async function runInstaller(
     proc.exited,
   ]);
   return { code, out, err };
-}
-
-function serveBootstrap() {
-  const names = ["prepare-commit-msg", "installer.ts"];
-  const sums = names.map((name) => `${sha(join(ROOT, name))}  ${name}\n`).join("");
-  return Bun.serve({
-    port: 0,
-    fetch(req) {
-      if (req.url.endsWith("checksums.txt")) return new Response(sums);
-      for (const name of names) {
-        if (req.url.endsWith(name)) return new Response(readFileSync(join(ROOT, name)));
-      }
-      return new Response("not found", { status: 404 });
-    },
-  });
 }
 
 describe("parseArgs", () => {
@@ -165,39 +133,19 @@ describe("parseArgs", () => {
 
 describe("installer", () => {
   test("bootstrap downloads and verifies installer.ts before handing off", async () => {
-    const server = serveBootstrap();
+    const server = stubArtifacts(["prepare-commit-msg", "installer.ts"]);
     const s = scratchRepo("install-bootstrap");
     const boot = mkdtempSync(join(tmpdir(), "quad-boot-"));
     const bin = join(boot, "bin");
     try {
-      mkdirSync(bin, { recursive: true });
       copyFileSync(join(ROOT, "install.sh"), join(boot, "install.sh"));
-      writeFileSync(
-        join(bin, "curl"),
-        [
-          "#!/usr/bin/env bash",
-          'out=""',
-          'url=""',
-          'prev=""',
-          'for a in "$@"; do',
-          '  [ "$prev" = "-o" ] && out="$a"',
-          '  case "$a" in http*|https*) url="$a" ;; esac',
-          '  prev="$a"',
-          "done",
-          'case "$url" in',
-          `  */checksums.txt) cp '${ROOT}/checksums.txt' "$out" ;;`,
-          `  */installer.ts) cp '${ROOT}/installer.ts' "$out" ;;`,
-          "  *) exit 22 ;;",
-          "esac",
-        ].join("\n"),
-      );
-      spawnSync("chmod", ["+x", join(bin, "curl")]);
+      installCurlStub(bin, { artifacts: ["prepare-commit-msg", "installer.ts"] });
       const proc = Bun.spawn(["bash", join(boot, "install.sh"), "--dir", s.dir], {
         cwd: s.dir,
         env: {
           ...s.env,
           PATH: `${bin}:${s.env.PATH ?? ""}`,
-          QUAD_RAW_URL: `http://localhost:${server.port}`,
+          QUAD_RAW_URL: server.url,
         } as Record<string, string>,
         stdout: "pipe",
         stderr: "pipe",
@@ -232,10 +180,10 @@ describe("installer", () => {
   });
 
   test("--dir installs the published hook byte-for-byte", async () => {
-    const server = servePublished();
+    const server = stubArtifacts();
     const s = scratchRepo("install-dir");
     try {
-      const url = `http://localhost:${server.port}`;
+      const url = server.url;
       const r = await runInstaller(s, url, ["--dir", s.dir]);
       expect(r.code).toBe(0);
       const dest = join(s.dir, ".git/hooks/prepare-commit-msg");
@@ -344,10 +292,10 @@ describe("installer", () => {
   });
 
   test("upgrades an older quad hook without --force and backs it up", async () => {
-    const server = servePublished();
+    const server = stubArtifacts();
     const s = scratchRepo("install-upgrade");
     try {
-      const url = `http://localhost:${server.port}`;
+      const url = server.url;
       expect((await runInstaller(s, url, ["--dir", s.dir])).code).toBe(0);
       const dest = join(s.dir, ".git/hooks/prepare-commit-msg");
       const published = readFileSync(dest, "utf8");
@@ -368,13 +316,13 @@ describe("installer", () => {
   });
 
   test("refuses a foreign hook without --force", async () => {
-    const server = servePublished();
+    const server = stubArtifacts();
     const s = scratchRepo("install-foreign");
     try {
       const dest = join(s.dir, ".git/hooks/prepare-commit-msg");
       mkdirSync(join(s.dir, ".git/hooks"), { recursive: true });
       writeFileSync(dest, "#!/bin/sh\necho foreign\n");
-      const url = `http://localhost:${server.port}`;
+      const url = server.url;
       const r = await runInstaller(s, url, ["--dir", s.dir]);
       expect(r.code).toBe(1);
       expect(r.err).toContain("refusing to overwrite");
@@ -386,10 +334,10 @@ describe("installer", () => {
   });
 
   test("--uninstall moves the hook aside", async () => {
-    const server = servePublished();
+    const server = stubArtifacts();
     const s = scratchRepo("install-uninstall");
     try {
-      const url = `http://localhost:${server.port}`;
+      const url = server.url;
       expect((await runInstaller(s, url, ["--dir", s.dir])).code).toBe(0);
       const r = await runInstaller(s, url, ["--dir", s.dir, "--uninstall"]);
       expect(r.code).toBe(0);
@@ -441,14 +389,14 @@ describe("installer", () => {
   });
 
   test("--all installs into every repository under a root", async () => {
-    const server = servePublished();
+    const server = stubArtifacts();
     const s = scratchRepo("install-all");
     const root = s.dir;
     const second = join(root, "nested", "second");
     mkdirSync(second, { recursive: true });
     spawnSync("git", ["-C", second, "init", "-q"], { env: s.env as Record<string, string> });
     try {
-      const url = `http://localhost:${server.port}`;
+      const url = server.url;
       const r = await runInstaller(s, url, ["--all", root]);
       expect(r.code).toBe(0);
       expect(r.out).toContain("quad installed");
