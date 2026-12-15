@@ -14,21 +14,25 @@ export function err(message: string): void {
 /** Git runner bound by the caller: tests inject a fake, production uses spawnSync. */
 export type GitRunner = (args: string[]) => GitRun;
 
+/** Warning and note sink: tests inject a recorder, production writes stderr. */
+export type ErrorSink = (message: string) => void;
+
 /**
  * Everything hooks-path needs from its environment, injected rather than read
  * from globals: the env for HOME/XDG expansion, the git runner whose
- * subprocesses inherit that same env, and optional --all repo discovery (the
- * installer falls back to find(1)).
+ * subprocesses inherit that same env, the warning sink, and optional --all
+ * repo discovery (the installer falls back to find(1)).
  */
 export type HooksPathContext = {
   env: NodeJS.ProcessEnv;
   runGit: GitRunner;
+  err: ErrorSink;
   discoverRepos?: (root: string) => string[];
 };
 
 /** Production context: git subprocesses inherit `env` (default `process.env`). */
 export function hooksPathContext(env: NodeJS.ProcessEnv = process.env): HooksPathContext {
-  return { env, runGit: (args) => runGit(args, undefined, env) };
+  return { env, runGit: (args) => runGit(args, undefined, env), err };
 }
 
 /** Run `git config --global ...`; callers use `.stdout` and/or `.ok` explicitly. */
@@ -36,9 +40,9 @@ function gitConfig(ctx: HooksPathContext, args: string[]): GitRun {
   return ctx.runGit(["config", "--global", ...args]);
 }
 
-function requireHome(env: NodeJS.ProcessEnv): string | null {
+function requireHome(env: NodeJS.ProcessEnv, sink: ErrorSink): string | null {
   if (!env.HOME) {
-    err(
+    sink(
       "HOME is not set; cannot resolve the global git hooks directory. Set HOME, or pass --dir PATH / --all ROOT to install into specific repositories.",
     );
     return null;
@@ -47,12 +51,16 @@ function requireHome(env: NodeJS.ProcessEnv): string | null {
 }
 
 /** Expand ~/ and bare ~; absolute paths pass through; relative paths are rejected. */
-export function expandHooksPath(value: string, env: NodeJS.ProcessEnv): string | null {
+export function expandHooksPath(
+  value: string,
+  env: NodeJS.ProcessEnv,
+  sink: ErrorSink = err,
+): string | null {
   if (value.startsWith("~/")) {
-    const home = requireHome(env);
+    const home = requireHome(env, sink);
     return home ? `${home}/${value.slice(2)}` : null;
   }
-  if (value === "~") return requireHome(env);
+  if (value === "~") return requireHome(env, sink);
   if (value.startsWith("/")) return value;
   return null;
 }
@@ -61,22 +69,22 @@ export function globalHooksDir(ctx: HooksPathContext): string | null {
   const { env } = ctx;
   const hp = gitConfig(ctx, ["core.hooksPath"]).stdout;
   if (hp) {
-    const expanded = expandHooksPath(hp, env);
+    const expanded = expandHooksPath(hp, env, ctx.err);
     if (!expanded) {
-      err(
+      ctx.err(
         `global core.hooksPath '${hp}' is relative; git resolves it relative to each repo's hook working directory, so there is no single directory quad can install into. Set an absolute path (e.g. git config --global core.hooksPath "\\$HOME/.config/git/hooks") or pass --dir/--all.`,
       );
       return null;
     }
     return expanded;
   }
-  const home = requireHome(env);
+  const home = requireHome(env, ctx.err);
   if (!home) return null;
   let xdg = `${home}/.config`;
   if (env.XDG_CONFIG_HOME) {
     if (env.XDG_CONFIG_HOME.startsWith("/")) xdg = env.XDG_CONFIG_HOME;
     else {
-      err(`XDG_CONFIG_HOME='${env.XDG_CONFIG_HOME}' is relative; ignoring it`);
+      ctx.err(`XDG_CONFIG_HOME='${env.XDG_CONFIG_HOME}' is relative; ignoring it`);
     }
   }
   return `${xdg}/git/hooks`;
@@ -103,24 +111,28 @@ export function claimGlobalHooksPath(
   if (current.stdout) return "already-set";
   // git config exits 1 for an absent key; any other failure means the read failed.
   if (!current.ok && current.status !== 1) {
-    err(
+    ctx.err(
       `installed, but could not read global core.hooksPath; run: git config --global core.hooksPath '${hd}'`,
     );
     return "failed";
   }
   if (!gitConfig(ctx, ["core.hooksPath", hd]).ok) {
-    err(
+    ctx.err(
       `installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '${hd}'`,
     );
     return "failed";
   }
-  err("WARNING: global core.hooksPath makes Git ignore every repository's .git/hooks directory.");
-  err(
+  ctx.err(
+    "WARNING: global core.hooksPath makes Git ignore every repository's .git/hooks directory.",
+  );
+  ctx.err(
     "WARNING: pre-existing repo-local hooks will stop running; use --dir PATH or --all ROOT for a narrower install.",
   );
-  err(`set global core.hooksPath to ${hd} — quad now runs in every git repository`);
+  ctx.err(`set global core.hooksPath to ${hd} — quad now runs in every git repository`);
   if (!gitConfig(ctx, [MANAGED_KEY, hd]).ok) {
-    err("note: could not record ownership of core.hooksPath; --uninstall will leave it in place");
+    ctx.err(
+      "note: could not record ownership of core.hooksPath; --uninstall will leave it in place",
+    );
   }
   return "claimed";
 }
@@ -141,31 +153,33 @@ export function releaseGlobalHooksPath(
 ): ReleaseOutcome {
   const cur = gitConfig(ctx, ["core.hooksPath"]).stdout;
   const managed = managedHooksDir(ctx);
-  const expanded = cur ? expandHooksPath(cur, ctx.env) : "";
+  const expanded = cur ? expandHooksPath(cur, ctx.env, ctx.err) : "";
   if (managed && managed === hd && expanded === hd) {
     const others = existsSync(hd)
       ? readdirSync(hd).filter((name) => !name.startsWith(HOOK_NAME))
       : [];
     if (others.length === 0) {
       if (!gitConfig(ctx, ["--unset", MANAGED_KEY]).ok) {
-        err("note: could not clear the quad ownership record for core.hooksPath");
+        ctx.err("note: could not clear the quad ownership record for core.hooksPath");
       }
       if (gitConfig(ctx, ["--unset", "core.hooksPath"]).ok) {
-        err("removed the global core.hooksPath quad set — per-repo .git/hooks are active again");
+        ctx.err(
+          "removed the global core.hooksPath quad set — per-repo .git/hooks are active again",
+        );
         return "released";
       }
-      err(
+      ctx.err(
         "could not unset global core.hooksPath; restore per-repo hooks with: git config --global --unset core.hooksPath",
       );
       return "failed";
     }
-    err(
+    ctx.err(
       `note: global core.hooksPath still points at ${hd} (other hooks live there); restore per-repo hooks with: git config --global --unset core.hooksPath`,
     );
     return "kept-other-hooks";
   }
   if (cur && expanded === hd) {
-    err(
+    ctx.err(
       `note: global core.hooksPath still points at ${hd}; restore per-repo hooks with: git config --global --unset core.hooksPath`,
     );
   }

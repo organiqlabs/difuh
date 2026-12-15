@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   claimGlobalHooksPath,
+  globalHooksDir,
   looksLikeQuadHook,
   managedHooksDir,
   releaseGlobalHooksPath,
@@ -34,8 +35,12 @@ function fakeGitConfig(
 ) {
   const store = new Map(Object.entries(initial));
   const calls: string[][] = [];
+  const errors: string[] = [];
   const ctx: HooksPathContext = {
     env: { HOME: "/home/test" },
+    err: (message) => {
+      errors.push(message);
+    },
     runGit: (args) => {
       calls.push(args);
       const rest = args.slice(2); // strip "config", "--global"
@@ -57,7 +62,7 @@ function fakeGitConfig(
       return { ok: true, status: 0, stdout: "" };
     },
   };
-  return { ctx, store, calls };
+  return { ctx, store, calls, errors };
 }
 
 function servePublished() {
@@ -394,10 +399,26 @@ describe("installer", () => {
       s.cleanup();
     }
   });
+  test("context warnings go to the injected error sink", () => {
+    const fake = fakeGitConfig({});
+    expect(claimGlobalHooksPath("/home/test/.config/git/hooks", fake.ctx)).toBe("claimed");
+    expect(fake.errors.some((line) => line.includes("WARNING: global core.hooksPath"))).toBe(true);
+    expect(fake.errors.some((line) => line.includes("set global core.hooksPath to"))).toBe(true);
+
+    const relative = fakeGitConfig({});
+    const dir = globalHooksDir({
+      ...relative.ctx,
+      env: { HOME: "/home/test", XDG_CONFIG_HOME: "relative" },
+    });
+    expect(dir).toBe("/home/test/.config/git/hooks");
+    expect(relative.errors).toContain("XDG_CONFIG_HOME='relative' is relative; ignoring it");
+  });
+
   test("discoverRepos uses the injected discoverer and filters through git", () => {
     const discovered: string[] = [];
     const ctx: HooksPathContext = {
       env: {},
+      err: () => {},
       runGit: (args) => {
         const target = args[1] ?? "";
         if (args.includes("--show-toplevel")) return { ok: true, status: 0, stdout: "/root" };
