@@ -14,10 +14,12 @@ const root = resolve(import.meta.dir, "..");
 const ARTIFACTS = ["checksums.txt", "install.sh", "prepare-commit-msg", "installer.ts"] as const;
 const BUNDLES = ["prepare-commit-msg", "install.sh", "installer.ts"] as const;
 
-/** Run capturing stdout; return {ok, stdout} with trailing newlines stripped. */
-function capture(command: string, args: string[]): { ok: boolean; stdout: string } {
+/** Run capturing stdout and a failure reason; trailing newlines are stripped. */
+function capture(command: string, args: string[]): { ok: boolean; stdout: string; reason: string } {
   const r = spawnSync(command, args, { encoding: "utf8" });
-  return { ok: !r.error && r.status === 0, stdout: (r.stdout ?? "").replace(/\n+$/, "") };
+  const ok = !r.error && r.status === 0;
+  const reason = r.error ? r.error.message : ok ? "" : `exit ${r.status}`;
+  return { ok, stdout: (r.stdout ?? "").replace(/\n+$/, ""), reason };
 }
 
 function main(): number {
@@ -72,14 +74,26 @@ function main(): number {
     }
 
     const pubTag = capture("bash", [join(tmp, "install.sh"), "--print-tag"]);
-    if (pubTag.ok && pubTag.stdout !== tag) {
+    if (!pubTag.ok) {
+      process.stderr.write(
+        `check-release: published install.sh --print-tag failed (${pubTag.reason})\n`,
+      );
+      return 1;
+    }
+    if (pubTag.stdout !== tag) {
       process.stderr.write(
         `check-release: published install.sh reports TAG ${pubTag.stdout}, not ${tag}\n`,
       );
       return 1;
     }
     const jsTag = capture("bun", [join(tmp, "installer.ts"), "--print-tag"]);
-    if (jsTag.ok && jsTag.stdout !== tag) {
+    if (!jsTag.ok) {
+      process.stderr.write(
+        `check-release: published installer.ts --print-tag failed (${jsTag.reason})\n`,
+      );
+      return 1;
+    }
+    if (jsTag.stdout !== tag) {
       process.stderr.write(
         `check-release: published installer.ts reports TAG ${jsTag.stdout}, not ${tag}\n`,
       );
