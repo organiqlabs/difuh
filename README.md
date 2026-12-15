@@ -88,6 +88,7 @@ install -m755 prepare-commit-msg "$(git rev-parse --git-path hooks)/prepare-comm
 ```sh
 git commit                  # editor opens pre-filled with an AI draft
 SKIP_AI_COMMIT=1 git commit # bypass entirely
+prepare-commit-msg --print-draft  # print the generated draft to stdout
 ```
 
 Set `GEMINI_API_KEY` first. On the warning paths — e.g. a missing tool, an unreadable or

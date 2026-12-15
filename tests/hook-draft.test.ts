@@ -112,4 +112,56 @@ describe("programmatic draft API", () => {
     expect(await proc.exited).toBe(0);
     expect(stdout).toContain("DEFAULT_MODEL\tgemini-3.5-flash-lite");
   });
+
+  test("--print-draft writes the rendered draft to stdout", async () => {
+    const s = scratchRepo("draft-print");
+    const stub = stubApi();
+    try {
+      stage(s, "a.txt", "x\n");
+      const proc = Bun.spawn(["bun", MAIN, "--print-draft"], {
+        cwd: s.dir,
+        env: {
+          ...s.env,
+          GEMINI_API_KEY: "k",
+          GEMINI_API_URL: stub.url,
+        } as Record<string, string>,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      expect(code).toBe(0);
+      expect(stderr).toBe("");
+      expect(stdout).toBe("feat: add a thing\n\nA short body.\n");
+    } finally {
+      stub.stop();
+      s.cleanup();
+    }
+  });
+
+  test("--print-draft without a key warns on stderr and prints nothing", async () => {
+    const s = scratchRepo("draft-print-nokey");
+    try {
+      stage(s, "a.txt", "x\n");
+      const proc = Bun.spawn(["bun", MAIN, "--print-draft"], {
+        cwd: s.dir,
+        env: { ...s.env, GEMINI_API_KEY: "" } as Record<string, string>,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      expect(code).toBe(0);
+      expect(stdout).toBe("");
+      expect(stderr).toContain("GEMINI_API_KEY not set");
+    } finally {
+      s.cleanup();
+    }
+  });
 });

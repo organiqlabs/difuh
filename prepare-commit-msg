@@ -610,6 +610,13 @@ async function run() {
     printKnobs((s) => process.stdout.write(s));
     return;
   }
+  if (argv[0] === "--print-draft") {
+    const draft = await draftMessage(env, process.cwd());
+    if (draft)
+      process.stdout.write(`${draft.rendered}
+`);
+    return;
+  }
   if (!messageFile)
     return;
   if (env.SKIP_AI_COMMIT === "1")

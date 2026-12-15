@@ -111,6 +111,11 @@ async function run(): Promise<void> {
     printKnobs((s) => process.stdout.write(s));
     return;
   }
+  if (argv[0] === "--print-draft") {
+    const draft = await draftMessage(env, process.cwd());
+    if (draft) process.stdout.write(`${draft.rendered}\n`);
+    return;
+  }
 
   // --- Guards, in the reference order ---
   if (!messageFile) return;
