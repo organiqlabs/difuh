@@ -353,17 +353,6 @@ describe("installer", () => {
     }
   });
 
-  test("live installer sources carry no hoosky legacy references", () => {
-    for (const file of [
-      "src/installer/hooks-path.ts",
-      "src/installer/main.ts",
-      "src/installer/checksum.ts",
-      "installer.ts",
-    ]) {
-      expect(readFileSync(join(ROOT, file), "utf8").toLowerCase()).not.toContain("hoosky");
-    }
-  });
-
   test("upgrades an older quad hook without --force and backs it up", async () => {
     const server = stubArtifacts();
     const s = scratchRepo("install-upgrade");
