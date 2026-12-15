@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { draftMessage } from "../src/hook/main";
+import { draftFromContext, draftMessage, type DiffContext } from "../src/hook/main";
 import { ROOT, messageFile, scratchRepo, stage } from "./helpers/repo";
 import { stubApi } from "./helpers/server";
 
@@ -61,6 +61,41 @@ describe("programmatic draft API", () => {
       stub.stop();
       s.cleanup();
     }
+  });
+
+  test("draftFromContext drafts from a caller-supplied diff context", async () => {
+    const stub = stubApi();
+    try {
+      const ctx: DiffContext = {
+        diff: "diff --git a/patch.txt b/patch.txt\n+from a patch file\n",
+        note: "",
+        stat: " patch.txt | 1 +\n",
+        branch: "main",
+        recent: "init",
+      };
+      const draft = await draftFromContext(
+        { GEMINI_API_KEY: "k", GEMINI_API_URL: stub.url } as NodeJS.ProcessEnv,
+        ctx,
+      );
+      expect(draft).not.toBeNull();
+      expect(draft!.rendered).toBe("feat: add a thing\n\nA short body.");
+      expect(stub.bodies.length).toBe(1);
+      expect(stub.bodies[0]).toContain("from a patch file");
+      expect(stub.keys).toEqual(["k"]);
+    } finally {
+      stub.stop();
+    }
+  });
+
+  test("draftFromContext returns null without an API key", async () => {
+    const ctx: DiffContext = {
+      diff: "diff --git a/a.txt b/a.txt\n+x\n",
+      note: "",
+      stat: " a.txt | 1 +\n",
+      branch: "main",
+      recent: "init",
+    };
+    expect(await draftFromContext({} as NodeJS.ProcessEnv, ctx)).toBeNull();
   });
 
   test("draftMessage warns instead of returning silently when git is missing", async () => {

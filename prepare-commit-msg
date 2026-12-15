@@ -568,10 +568,7 @@ function readApiKey(env) {
   }
   return apiKey;
 }
-async function generateDraft(knobs, apiKey, cwd) {
-  const ctx = collectDiff(knobs, cwd);
-  if (!ctx)
-    return null;
+async function generateDraftFromContext(knobs, apiKey, ctx) {
   const prompt = buildPrompt(knobs, ctx);
   const provider = defaultProvider;
   const body = provider.buildRequestBody(prompt);
@@ -593,6 +590,21 @@ async function generateDraft(knobs, apiKey, cwd) {
     return null;
   }
   return postprocess(cleaned, DEFAULTS.BODY_WRAP_WIDTH);
+}
+async function generateDraft(knobs, apiKey, cwd) {
+  const ctx = collectDiff(knobs, cwd);
+  if (!ctx)
+    return null;
+  return generateDraftFromContext(knobs, apiKey, ctx);
+}
+async function draftFromContext(env, ctx) {
+  const apiKey = readApiKey(env);
+  if (apiKey === null)
+    return null;
+  const { knobs, warnings } = resolveKnobs(env);
+  for (const w of warnings)
+    warn(w);
+  return generateDraftFromContext(knobs, apiKey, ctx);
 }
 async function draftMessage(env, cwd) {
   if (!gitAvailable())
@@ -664,5 +676,6 @@ if (import.meta.main) {
   await run();
 }
 export {
+  draftFromContext,
   draftMessage
 };

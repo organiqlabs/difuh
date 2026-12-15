@@ -4,7 +4,8 @@
  * quad prepare-commit-msg hook. Never blocks a commit: every failure warns on stderr
  * and exits 0. SIGINT/SIGTERM clean up temporary files and exit 130/143.
  */
-import { collectDiff } from "./diff";
+import { collectDiff, type DiffContext } from "./diff";
+export type { DiffContext } from "./diff";
 import { DEFAULTS, printKnobs, resolveKnobs, type Knobs } from "./knobs";
 import { runGit } from "../shared/git";
 import { buildPrompt } from "./prompt";
@@ -57,11 +58,12 @@ function readApiKey(env: NodeJS.ProcessEnv): string | null {
   return apiKey;
 }
 
-/** Collect the staged diff in `cwd` and generate a draft via the default provider. */
-async function generateDraft(knobs: Knobs, apiKey: string, cwd: string): Promise<Draft | null> {
-  const ctx = collectDiff(knobs, cwd);
-  if (!ctx) return null;
-
+/** Generate a draft from an already-collected diff context via the default provider. */
+async function generateDraftFromContext(
+  knobs: Knobs,
+  apiKey: string,
+  ctx: DiffContext,
+): Promise<Draft | null> {
   const prompt = buildPrompt(knobs, ctx);
   const provider = defaultProvider;
   const body = provider.buildRequestBody(prompt);
@@ -88,6 +90,29 @@ async function generateDraft(knobs: Knobs, apiKey: string, cwd: string): Promise
   }
 
   return postprocess(cleaned, DEFAULTS.BODY_WRAP_WIDTH);
+}
+
+/** Collect the staged diff in `cwd` and generate a draft via the default provider. */
+async function generateDraft(knobs: Knobs, apiKey: string, cwd: string): Promise<Draft | null> {
+  const ctx = collectDiff(knobs, cwd);
+  if (!ctx) return null;
+  return generateDraftFromContext(knobs, apiKey, ctx);
+}
+
+/**
+ * Programmatic entry point for a caller that already has a `DiffContext` (for
+ * example a patch file or CI diff). Runs the same prompt/API/post-processing
+ * pipeline as `draftMessage`, needs no git call, and writes no files.
+ */
+export async function draftFromContext(
+  env: NodeJS.ProcessEnv,
+  ctx: DiffContext,
+): Promise<Draft | null> {
+  const apiKey = readApiKey(env);
+  if (apiKey === null) return null;
+  const { knobs, warnings } = resolveKnobs(env);
+  for (const w of warnings) warn(w);
+  return generateDraftFromContext(knobs, apiKey, ctx);
 }
 
 /**
