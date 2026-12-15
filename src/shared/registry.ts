@@ -25,8 +25,9 @@ export function parseRegistry(text: string): Registry {
   const seen = new Set<string>();
   let section = "";
 
-  for (const raw of text.split(/\r?\n/)) {
+  for (const [index, raw] of text.split(/\r?\n/).entries()) {
     const line = raw.trim();
+    const lineNo = index + 1;
     if (!line) continue;
     if (line.startsWith("#")) continue;
     if (/^\[[A-Z]+\]$/.test(line)) {
@@ -34,7 +35,9 @@ export function parseRegistry(text: string): Registry {
       continue;
     }
     const parts = line.split("|");
-    if (parts.length !== 2) continue;
+    if (parts.length !== 2) {
+      throw new Error(`registry: line ${lineNo}: expected "a|b", got "${line}"`);
+    }
     const [a, b] = parts as [string, string];
     if (section === "CATEGORIES") {
       categories.set(a.trim(), b.trim());
@@ -42,6 +45,9 @@ export function parseRegistry(text: string): Registry {
       const glob = a.trim();
       const category = b.trim();
       if (!glob || seen.has(glob)) continue;
+      if (!categories.has(category)) {
+        throw new Error(`registry: line ${lineNo}: unknown category "${category}"`);
+      }
       seen.add(glob);
       entries.push({ category, label: categories.get(category) ?? "", glob });
     } else if (section === "SENTINELS") {

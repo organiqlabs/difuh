@@ -18,6 +18,15 @@ describe("diff collection", () => {
     }
   });
 
+  test("malformed registry lines are rejected", () => {
+    expect(() => parseRegistry("[CATEGORIES]\nenv|Environment\n[PATTERNS]\n*.env\n")).toThrow(
+      /line 4/,
+    );
+    expect(() => parseRegistry("[CATEGORIES]\nenv|Environment\n[PATTERNS]\n*.env|nope\n")).toThrow(
+      /unknown category "nope"/,
+    );
+  });
+
   test("a staged secret file never reaches the diff payload", () => {
     const s = scratchRepo("diff-secret");
     try {
