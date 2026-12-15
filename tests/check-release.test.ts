@@ -18,6 +18,7 @@ const FIXTURE_FILES = [
   "src/installer/checksum.ts",
   "tools/check-release.ts",
   "tools/bump-release.ts",
+  "tools/release-files.ts",
   "tools/shared-run.ts",
 ];
 

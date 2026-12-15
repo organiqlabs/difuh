@@ -16,17 +16,12 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { RELEASE_FILES } from "./release-files";
 import { run } from "./shared-run";
 
 const root = resolve(import.meta.dir, "..");
 const TAG_RE = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const RELEASE_FILES = [
-  "install.sh",
-  "README.md",
-  "src/installer/main.ts",
-  "src/installer/checksum.ts",
-] as const;
 
 const USAGE = `usage: bump-release [--check] [--tag vX.Y.Z] [--repo owner/name] [--skip-build]
 

@@ -1,15 +1,10 @@
 /** Verify that install.sh's TAG is the single source of truth for the release version. */
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
+import { RELEASE_FILES } from "./release-files";
 
 const root = resolve(import.meta.dir, "..");
 const TAG_RE = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
-const RELEASE_FILES = [
-  "install.sh",
-  "README.md",
-  "src/installer/main.ts",
-  "src/installer/checksum.ts",
-];
 
 const printed = spawnSync("bash", ["install.sh", "--print-tag"], {
   cwd: root,

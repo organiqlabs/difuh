@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RELEASE_FILES } from "../tools/release-files";
 import { ROOT } from "./helpers/repo";
 
 /**
@@ -20,18 +21,16 @@ const CURRENT_REPO = readFileSync(join(ROOT, "install.sh"), "utf8").match(
   /^ORG_REPO="([^"]+)"$/m,
 )?.[1];
 
-const RELEASE_FILES = [
-  "install.sh",
-  "README.md",
-  "src/installer/main.ts",
-  "src/installer/checksum.ts",
-];
-
 function fixture(): string {
   const tmp = mkdtempSync(join(tmpdir(), "quad-bump-"));
   mkdirSync(join(tmp, "tools"), { recursive: true });
   mkdirSync(join(tmp, "src/installer"), { recursive: true });
-  for (const f of ["tools/bump-release.ts", "tools/shared-run.ts", ...RELEASE_FILES]) {
+  for (const f of [
+    "tools/bump-release.ts",
+    "tools/release-files.ts",
+    "tools/shared-run.ts",
+    ...RELEASE_FILES,
+  ]) {
     copyFileSync(join(ROOT, f), join(tmp, f));
   }
   return tmp;

@@ -38,6 +38,7 @@ describe("check-version", () => {
     try {
       mkdirSync(join(tmp, "tools"));
       copyFileSync(join(ROOT, "tools/check-version.ts"), join(tmp, "tools/check-version.ts"));
+      copyFileSync(join(ROOT, "tools/release-files.ts"), join(tmp, "tools/release-files.ts"));
       copyFileSync(join(ROOT, "install.sh"), join(tmp, "install.sh"));
       const r = check(tmp);
       expect(r.code).toBe(1);
@@ -53,6 +54,7 @@ describe("check-version", () => {
       mkdirSync(join(tmp, "tools"));
       mkdirSync(join(tmp, "src/installer"), { recursive: true });
       copyFileSync(join(ROOT, "tools/check-version.ts"), join(tmp, "tools/check-version.ts"));
+      copyFileSync(join(ROOT, "tools/release-files.ts"), join(tmp, "tools/release-files.ts"));
       copyFileSync(join(ROOT, "install.sh"), join(tmp, "install.sh"));
       copyFileSync(join(ROOT, "src/installer/main.ts"), join(tmp, "src/installer/main.ts"));
       copyFileSync(join(ROOT, "src/installer/checksum.ts"), join(tmp, "src/installer/checksum.ts"));
@@ -78,6 +80,7 @@ describe("check-version", () => {
         mkdirSync(join(tmp, "tools"));
         mkdirSync(join(tmp, "src/installer"), { recursive: true });
         copyFileSync(join(ROOT, "tools/check-version.ts"), join(tmp, "tools/check-version.ts"));
+        copyFileSync(join(ROOT, "tools/release-files.ts"), join(tmp, "tools/release-files.ts"));
         copyFileSync(join(ROOT, "install.sh"), join(tmp, "install.sh"));
         copyFileSync(join(ROOT, "src/installer/main.ts"), join(tmp, "src/installer/main.ts"));
         copyFileSync(
