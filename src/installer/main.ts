@@ -128,19 +128,26 @@ export function parseArgs(argv: string[]): ParseResult {
   return { type: "options", options: opts };
 }
 
-function discoverRepos(opts: Options, ctx: HooksPathContext): string[] {
+/** Default --all discovery: every directory containing a .git under root. */
+function findGitRepos(root: string): string[] {
+  const r = spawnSync("find", [root, "-name", ".git", "-prune", "-print"], {
+    encoding: "utf8",
+  });
+  if (r.error || r.status !== 0) return [];
+  return (r.stdout ?? "")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.replace(/\/\.git$/, ""));
+}
+
+export function discoverRepos(opts: Options, ctx: HooksPathContext): string[] {
   if (opts.dirs.length > 0) return [...new Set(opts.dirs)].sort();
   const roots = new Set<string>();
   const top = ctx.runGit(["-C", opts.allRoot, "rev-parse", "--show-toplevel"]).stdout;
   if (top) roots.add(top);
-  const r = spawnSync("find", [opts.allRoot, "-name", ".git", "-prune", "-print"], {
-    encoding: "utf8",
-  });
-  if (!r.error && r.status === 0) {
-    for (const line of r.stdout.split("\n")) {
-      if (!line) continue;
-      roots.add(line.replace(/\/\.git$/, ""));
-    }
+  const find = ctx.discoverRepos ?? findGitRepos;
+  for (const repo of find(opts.allRoot)) {
+    if (repo) roots.add(repo);
   }
   return [...roots]
     .filter((d) => ctx.runGit(["-C", d, "rev-parse", "--git-path", "hooks"]).stdout !== "")

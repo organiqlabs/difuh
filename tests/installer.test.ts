@@ -20,7 +20,7 @@ import {
   releaseGlobalHooksPath,
   type HooksPathContext,
 } from "../src/installer/hooks-path";
-import { parseArgs } from "../src/installer/main";
+import { discoverRepos, parseArgs } from "../src/installer/main";
 import { ROOT, scratchRepo } from "./helpers/repo";
 
 function sha(path: string): string {
@@ -394,6 +394,31 @@ describe("installer", () => {
       s.cleanup();
     }
   });
+  test("discoverRepos uses the injected discoverer and filters through git", () => {
+    const discovered: string[] = [];
+    const ctx: HooksPathContext = {
+      env: {},
+      runGit: (args) => {
+        const target = args[1] ?? "";
+        if (args.includes("--show-toplevel")) return { ok: true, status: 0, stdout: "/root" };
+        if (args.includes("--git-path")) {
+          const ok = target !== "/root/not-a-repo";
+          return { ok, status: 0, stdout: ok ? ".git/hooks" : "" };
+        }
+        return { ok: true, status: 0, stdout: "" };
+      },
+      discoverRepos: (root) => {
+        discovered.push(root);
+        return ["/root/b", "/root/a", "", "/root/not-a-repo", "/root/a"];
+      },
+    };
+    const opts = { dirs: [], allRoot: "/root", global: false, uninstall: false, force: false };
+    expect(discoverRepos(opts, ctx)).toEqual(["/root", "/root/a", "/root/b"]);
+    expect(discovered).toEqual(["/root"]);
+    expect(discoverRepos({ ...opts, dirs: ["/z", "/a", "/z"] }, ctx)).toEqual(["/a", "/z"]);
+    expect(discovered).toEqual(["/root"]);
+  });
+
   test("--all installs into every repository under a root", async () => {
     const server = servePublished();
     const s = scratchRepo("install-all");

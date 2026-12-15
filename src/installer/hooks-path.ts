@@ -16,12 +16,14 @@ export type GitRunner = (args: string[]) => GitRun;
 
 /**
  * Everything hooks-path needs from its environment, injected rather than read
- * from globals: the env for HOME/XDG expansion and the git runner whose
- * subprocesses inherit that same env.
+ * from globals: the env for HOME/XDG expansion, the git runner whose
+ * subprocesses inherit that same env, and optional --all repo discovery (the
+ * installer falls back to find(1)).
  */
 export type HooksPathContext = {
   env: NodeJS.ProcessEnv;
   runGit: GitRunner;
+  discoverRepos?: (root: string) => string[];
 };
 
 /** Production context: git subprocesses inherit `env` (default `process.env`). */

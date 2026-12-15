@@ -255,6 +255,15 @@ function parseArgs(argv) {
   }
   return { type: "options", options: opts };
 }
+function findGitRepos(root) {
+  const r = spawnSync2("find", [root, "-name", ".git", "-prune", "-print"], {
+    encoding: "utf8"
+  });
+  if (r.error || r.status !== 0)
+    return [];
+  return (r.stdout ?? "").split(`
+`).filter(Boolean).map((line) => line.replace(/\/\.git$/, ""));
+}
 function discoverRepos(opts, ctx) {
   if (opts.dirs.length > 0)
     return [...new Set(opts.dirs)].sort();
@@ -262,16 +271,10 @@ function discoverRepos(opts, ctx) {
   const top = ctx.runGit(["-C", opts.allRoot, "rev-parse", "--show-toplevel"]).stdout;
   if (top)
     roots.add(top);
-  const r = spawnSync2("find", [opts.allRoot, "-name", ".git", "-prune", "-print"], {
-    encoding: "utf8"
-  });
-  if (!r.error && r.status === 0) {
-    for (const line of r.stdout.split(`
-`)) {
-      if (!line)
-        continue;
-      roots.add(line.replace(/\/\.git$/, ""));
-    }
+  const find = ctx.discoverRepos ?? findGitRepos;
+  for (const repo of find(opts.allRoot)) {
+    if (repo)
+      roots.add(repo);
   }
   return [...roots].filter((d) => ctx.runGit(["-C", d, "rev-parse", "--git-path", "hooks"]).stdout !== "").sort();
 }
@@ -450,6 +453,7 @@ if (import.meta.main) {
   await main();
 }
 export {
+  discoverRepos,
   parseArgs,
   run
 };
