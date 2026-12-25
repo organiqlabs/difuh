@@ -1,0 +1,25 @@
+namespace quad
+
+/// Verbatim prompt assembly. Static text is never interpolated with
+/// repository content except through explicit whole-value slots.
+pub fn buildPrompt(knobs: Knobs, ctx: DiffContext) -> str {
+    let lines: Vec<str> = [
+        "A commit message is permanent technical documentation. Make a well formatted commit with a",
+        "**wrapped, meaningful Subject~$SUBJECT_WRAP_WIDTH line & Body~$BODY_WRAP_WIDTH; follow the required detail level below for structure**",
+        "",
+        "Required detail level (${knobs.detail}): ${knobs.detailText}",
+        "",
+        "Branch: ${ctx.branch}",
+        "Recent commit subjects (match their style where sensible):",
+        ctx.recent.clone(),
+        "",
+        "Diff stat:",
+        ctx.stat.clone(),
+        "",
+        "Staged diff:",
+        ctx.diff.clone(),
+        ctx.note.clone(),
+    ]
+    let joined = std.text.join(lines, "\n")
+    "$joined\n"
+}

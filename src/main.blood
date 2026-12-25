@@ -1,0 +1,211 @@
+namespace quad
+
+// quad prepare-commit-msg hook. Never blocks a commit: every failure warns
+// on stderr and exits 0. SIGINT/SIGTERM clean up temporary files and exit
+// 130/143 via the native trap (see native/trap.c).
+//
+// The HTTP client is provided fail-closed (https, public addresses only);
+// cleartext/private targets unlock only when the GEMINI_API_URL test seam
+// is set, mirroring how the seam already redirects the diff and key.
+
+fn warn(message: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("quad: $message")
+}
+
+/// The hook only shells out to git; guarding a tool it never runs would be
+/// false: the guard could only ever fire spuriously or mask a real absence.
+fn gitAvailable() -> bool needs { std.sys.Process, std.sys.Stdio } {
+    if runGit(["--version"], "", .None).ok {
+        return true
+    }
+    warn("'git' not found; skipping")
+    false
+}
+
+/// The API key from the environment, or None after warning (the hook then skips).
+fn readApiKey(env: std.sys.EnvMap) -> Option<str> needs { std.sys.Stdio } {
+    let apiKey = match envGet(env, "GEMINI_API_KEY") {
+        .Some(v) => v,
+        .None => "",
+    }
+    if apiKey.is_empty() {
+        warn("GEMINI_API_KEY not set; skipping")
+        return .None
+    }
+    let owned = std.bytes.of_str(apiKey)
+    for b in owned.view_of() {
+        if b == '"' || b == '\\' || b == '\r' || b == '\n' {
+            warn("GEMINI_API_KEY contains characters unsafe for a request header; skipping")
+            return .None
+        }
+    }
+    .Some(apiKey.clone())
+}
+
+fn generateDraftFromContext(knobs: Knobs, apiKey: str, ctx: DiffContext) -> Option<Draft> needs { http.Client, std.sys.Stdio } {
+    let prompt = buildPrompt(knobs, ctx)
+    let body = buildRequestBody(prompt)
+    let url = match knobs.apiUrl.clone() {
+        .Some(u) => u,
+        .None => geminiUrl(knobs.model),
+    }
+    let result = callApi(url, apiKey, body, knobs.timeout)
+    let parsed = parseResponse(
+        if result.ok { result.text.clone() } else { "" },
+        if result.ok { "" } else { result.error.clone() },
+    )
+    if parsed.msg.is_empty() {
+        let detail = formatErrorText(parsed.error)
+        if detail.is_empty() {
+            warn("no message generated")
+        } else {
+            warn("no message generated: $detail")
+        }
+        return .None
+    }
+    let cleaned = cleanResponse(parsed.msg)
+    if cleaned.is_empty() {
+        warn("response contained only formatting noise; skipping")
+        return .None
+    }
+    .Some(postprocess(cleaned, BODY_WRAP_WIDTH))
+}
+
+fn generateDraft(knobs: Knobs, apiKey: str, cwd: str) -> Option<Draft> needs { http.Client, std.sys.Process, std.sys.Stdio } {
+    let ctx = collectDiff(knobs, cwd)
+    match ctx {
+        .Some(c) => generateDraftFromContext(knobs, apiKey, c),
+        .None => .None,
+    }
+}
+
+/// Draft from a caller-supplied diff context (for example a patch file or CI
+/// diff). Same prompt/API/post-processing pipeline as the hook path; needs
+/// no git call and writes no files.
+pub fn draftFromContext(env: std.sys.EnvMap, ctx: DiffContext) -> Option<Draft> needs { http.Client, std.sys.Stdio } {
+    let apiKey = match readApiKey(env) {
+        .Some(k) => k,
+        .None => return .None,
+    }
+    let resolved = resolveKnobs(env)
+    for w in resolved.warnings.clone() {
+        warn(w)
+    }
+    generateDraftFromContext(resolved.knobs, apiKey, ctx)
+}
+
+/// Draft a commit message for the staged diff in `cwd` ("" = inherit) without
+/// the prepare-commit-msg argv/message-file machinery. None on the same
+/// conditions the hook skips on; warnings go to stderr exactly as in the
+/// hook path. Installs no signal traps and writes no files.
+pub fn draftMessage(env: std.sys.EnvMap, cwd: str) -> Option<Draft> needs { http.Client, std.sys.Process, std.sys.Stdio } {
+    if !gitAvailable() {
+        return .None
+    }
+    let apiKey = match readApiKey(env) {
+        .Some(k) => k,
+        .None => return .None,
+    }
+    let resolved = resolveKnobs(env)
+    for w in resolved.warnings.clone() {
+        warn(w)
+    }
+    generateDraft(resolved.knobs, apiKey, cwd)
+}
+
+fn hookRun(env: std.sys.EnvMap) -> u8 needs { std.sys.Host, http.Client, std.os.Libc, quad.QuadTrap } fails { std.sys.IoError } {
+    let argv = std.os.args()
+    let arg0 = if argv.len() > 0 { argv[0].clone() } else { "" }
+    let arg1 = if argv.len() > 1 { argv[1].clone() } else { "" }
+
+    if arg0 == "--print-knobs" {
+        let buf: str = ""
+        appendKnobs(mut buf)
+        std.sys.Stdio.write_out(buf.clone())?
+        return 0
+    }
+    if arg0 == "--print-draft" {
+        let draft = draftMessage(env, "")
+        if draft is .Some(d) {
+            std.sys.Stdio.write_out("${d.rendered}\n")?
+        }
+        return 0
+    }
+
+    // --- Guards, in the reference order ---
+    if arg0.is_empty() {
+        return 0
+    }
+    if envGet(env, "SKIP_AI_COMMIT") == .Some("1") {
+        return 0
+    }
+    if arg1 == "message" || arg1 == "merge" || arg1 == "squash" || arg1 == "commit" {
+        return 0
+    }
+    let messageFile = arg0.clone()
+    if !isReadableRegularFile(messageFile) {
+        warn("message file '$messageFile' not readable (missing, not a regular file, or no permission); skipping")
+        return 0
+    }
+    if !gitAvailable() {
+        return 0
+    }
+    let original = try { readMessage(messageFile)? } catch {
+        _ => {
+            warn("could not inspect message file '$messageFile'; skipping")
+            return 0
+        }
+    }
+    if hasContent(original) {
+        return 0
+    }
+    let dir = messageDir(messageFile)
+    if !isWritableDir(dir) {
+        warn("directory '$dir' is not writable; skipping")
+        return 0
+    }
+    let apiKey = match readApiKey(env) {
+        .Some(k) => k,
+        .None => return 0,
+    }
+    let resolved = resolveKnobs(env)
+    for w in resolved.warnings.clone() {
+        warn(w)
+    }
+
+    // Traps let SIGINT/SIGTERM unlink a half-written draft sibling before exit.
+    let runCtx = newRunContext()
+    installSignalTraps()
+
+    let draft = generateDraft(resolved.knobs, apiKey, "")
+    if draft is .None {
+        cleanup(mut runCtx)
+        return 0
+    }
+    let d = match draft {
+        .Some(v) => v,
+        .None => return 0,
+    }
+    let written = writeDraft(messageFile, d.rendered, original, mut runCtx, Vec.new())
+    cleanup(mut runCtx)
+    if !written.ok {
+        warn("could not write message file; leaving it unchanged")
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let snapshot = std.sys.Env.snapshot()
+        let permissive = envGet(snapshot, "GEMINI_API_URL") is .Some(_)
+        let cfg = http.ClientFetchConfig { allow_http: permissive, allow_private_ips: permissive }
+        provide { http.ClientFetch(cfg), http.DnsLookup, std.os.Libc, quad.QuadTrap } {
+            try { hookRun(snapshot)? } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("quad: skipping")
+                    0
+                }
+            }
+        }
+    }
+}

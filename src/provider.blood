@@ -1,0 +1,84 @@
+namespace quad
+
+// Provider adapter seam. The provider-agnostic core (diff collection, prompt
+// assembly, post-processing) talks to an endpoint only through these shapes;
+// the default Gemini adapter reproduces the reference request body, auth
+// header, endpoint URL, and response parsing.
+
+pub struct ParsedResponse {
+    pub msg: str,
+    pub error: str,
+}
+
+@derive(std.Json)
+pub struct GeminiPart {
+    pub text: Option<str>,
+}
+
+@derive(std.Json)
+pub struct GeminiContent {
+    pub parts: Option<Vec<GeminiPart>>,
+}
+
+@derive(std.Json)
+pub struct GeminiCandidate {
+    pub content: Option<GeminiContent>,
+}
+
+@derive(std.Json)
+pub struct GeminiApiError {
+    pub message: Option<str>,
+}
+
+@derive(std.Json)
+pub struct GeminiResponse {
+    pub candidates: Option<Vec<GeminiCandidate>>,
+    pub error: Option<GeminiApiError>,
+}
+
+/// The default Gemini endpoint for `model`.
+pub fn geminiUrl(model: str) -> str {
+    "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+}
+
+/// `{"contents":[{"parts":[{"text": prompt}]}]}` with the prompt JSON-escaped.
+pub fn buildRequestBody(prompt: str) -> str {
+    let body: str = "{\"contents\":[{\"parts\":[{\"text\":"
+    body.push(std.json.encode(prompt.clone()))
+    body.push("}]}]}")
+    body
+}
+
+/// Extract the message text from a Gemini response. On unparseable input or
+/// an empty message, fall back to the API error message, else `transportError`.
+pub fn parseResponse(text: str, transportError: str) -> ParsedResponse {
+    let parsed: GeminiResponse = try { std.json.decode(text.clone())? } catch {
+        std.json.Bad { .. } => {
+            return ParsedResponse { msg: "", error: transportError.clone() }
+        }
+    }
+    let msg: str = ""
+    if parsed.candidates is .Some(cands) {
+        if cands.len() > 0 {
+            if cands[0].content is .Some(content) {
+                if content.parts is .Some(parts) {
+                    for p in parts {
+                        msg.push(p.text ?? "")
+                    }
+                }
+            }
+        }
+    }
+    if !msg.is_empty() {
+        return ParsedResponse { msg, error: "" }
+    }
+    let errText = match parsed.error.clone() {
+        .Some(e) => e.message ?? "",
+        .None => "",
+    }
+    if errText.is_empty() {
+        ParsedResponse { msg: "", error: transportError.clone() }
+    } else {
+        ParsedResponse { msg: "", error: errText }
+    }
+}

@@ -1,0 +1,167 @@
+namespace quad.stubserver
+
+// Tiny HTTP stub for the e2e shell suites (not shipped). Modes:
+//
+//   fixed <port> <responseFile> <requestOut|-> <count> <delaySecs>
+//     Reads each request, optionally records the raw request bytes, sleeps,
+//     then writes the response file verbatim (full raw HTTP response).
+//   static <port> <rootDir> <count>
+//     Serves files under rootDir by request path (200) or 404.
+//
+// Prints "listening <port>" once bound. Exit 0 after <count> requests.
+
+fn note(message: str) needs { std.sys.Stdio } {
+    let _written = try { std.sys.Stdio.write_out("$message\n")?; true } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+fn readRequest(client: std.os.Fd) -> Vec<u8> needs { std.sys.Net } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv_upto(client, mut buf, 65536)?
+        if n == 0 {
+            break
+        }
+        if buf.len() > 4194304 {
+            break
+        }
+        let text = std.text.from_utf8_lossy(buf.view_of())
+        let headEnd: Option<u64> = try { .Some(text.find("\r\n\r\n")?) } catch {
+            std.NotFound { .. } => .None,
+        }
+        let contentLen = match headEnd {
+            .Some(_) => headerContentLength(text),
+            .None => 0u64,
+        }
+        let headDone = match headEnd {
+            .Some(at) => at + 4,
+            .None => 0u64,
+        }
+        if headDone > 0 && buf.len() >= headDone + contentLen {
+            break
+        }
+    }
+    buf.into_vec()
+}
+
+fn headerContentLength(text: str) -> u64 {
+    for line in text.split("\r\n") {
+        let lower = std.text.lower(line)
+        if lower.starts_with("content-length:") {
+            let value = lower[15..lower.len()].clone().trim().clone()
+            let parsed = try { std.num.parse_u64(value)? } catch {
+                std.Malformed { .. } | std.Overflow { .. } => return 0,
+            }
+            return parsed
+        }
+    }
+    0
+}
+
+fn staticResponse(root: str, request: Vec<u8>) -> Vec<u8> needs { std.sys.Fs } {
+    let text = std.text.from_utf8_lossy(request.view_of())
+    let firstLineEnd = try { text.find("\r\n")? } catch {
+        std.NotFound { .. } => text.len(),
+    }
+    let firstLine = text[0..firstLineEnd].clone()
+    let parts = firstLine.split(" ")
+    let path = if parts.len() > 1 { parts[1].clone() } else { "/" }
+    let clean = path.clone()
+    let fileBytes = try { std.sys.Fs.read("$root$clean")? } catch {
+        std.sys.IoError { .. } => return std.bytes.of_str("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+    }
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: ${fileBytes.len()}\r\nConnection: close\r\n\r\n"
+    let all = std.bytes.of_str(head)
+    all.append_cloned(fileBytes.clone())
+    all
+}
+
+fn parsePort(s: str) -> u16 {
+    let n = try { std.num.parse_u64(s)? } catch {
+        std.Malformed { .. } | std.Overflow { .. } => return 0,
+    }
+    if n > 65535 { 0u16 } else { n.to_u16() }
+}
+
+fn run() -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let argv = std.os.args()
+    if argv.len() < 2 {
+        note("usage: stubserver <fixed|static> <port> ...")
+        return 2
+    }
+    let mode = argv[0].clone()
+    let port = parsePort(argv[1].clone())
+    if port == 0 {
+        note("stubserver: bad port")
+        return 2
+    }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    note("listening $port")
+
+    let count = if mode == "static" {
+        if argv.len() > 3 {
+            try { std.num.parse_u64(argv[3].clone())? } catch {
+                std.Malformed { .. } | std.Overflow { .. } => 1u64,
+            }
+        } else {
+            1u64
+        }
+    } else if argv.len() > 4 {
+        try { std.num.parse_u64(argv[4].clone())? } catch {
+            std.Malformed { .. } | std.Overflow { .. } => 1u64,
+        }
+    } else {
+        1u64
+    }
+    let delaySecs = if mode == "fixed" && argv.len() > 5 {
+        try { std.num.parse_u64(argv[5].clone())? } catch {
+            std.Malformed { .. } | std.Overflow { .. } => 0u64,
+        }
+    } else {
+        0u64
+    }
+
+    let argv2 = if argv.len() > 2 { argv[2].clone() } else { "" }
+    let argv3 = if argv.len() > 3 { argv[3].clone() } else { "-" }
+    let rootDir = if argv2.is_empty() { "." } else { argv2.clone() }
+    loop (served: u64 = 0) {
+        if served >= count {
+            break 0
+        }
+        let client = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move client)
+        let request = readRequest(client)?
+        if mode == "fixed" {
+            if argv3 != "-" {
+                let _written = try { std.sys.Fs.write(argv3, request)?; true } catch {
+                    std.sys.IoError { .. } => false,
+                }
+            }
+            if delaySecs > 0 {
+                std.sys.Clock.sleep(std.time.Duration { ns: (delaySecs * 1000000000).to_i64() })
+            }
+            let response = try { std.sys.Fs.read(argv2)? } catch {
+                std.sys.IoError { .. } => return 1,
+            }
+            let _sent = try { std.sys.Net.send(client, response.view_of())?; 0u64 } catch {
+                std.sys.IoError { .. } => 0u64,
+            }
+        } else {
+            let response = staticResponse(rootDir, request)
+            let _sent = try { std.sys.Net.send(client, response.view_of())?; 0u64 } catch {
+                std.sys.IoError { .. } => 0u64,
+            }
+        }
+        continue(served + 1)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run()? } catch {
+            std.sys.IoError { .. } => 1,
+        }
+    }
+}

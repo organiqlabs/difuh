@@ -1,0 +1,154 @@
+namespace quad.tools.generate_excludes
+
+// Regenerate every copy of the staged-diff deny-list from
+// secret-excludes.registry. Run `bash tools/generate-excludes.sh`;
+// tools/test.sh runs it with --check. The registry is the only source of
+// truth; generated blocks are never hand-edited.
+
+fn toolErr(message: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("generate-excludes: $message")
+}
+
+fn hookPayload(entries: Vec<quad.ExcludeEntry>) -> str {
+    let out: str = "// BEGIN GENERATED EXCLUDES\npub const EXCLUDES: [str; ${entries.len()}] = [\n"
+    for e in entries {
+        out.push("    \"${quad.toGitPathspec(e.glob)}\",\n")
+    }
+    out.push("]\n// END GENERATED EXCLUDES")
+    out
+}
+
+fn sentinelPayload(registry: quad.Registry) -> str {
+    let out: str = "// BEGIN GENERATED SENTINELS\npub const SENTINELS: [(str, str); ${registry.sentinels.len()}] = [\n"
+    for s in registry.sentinels.clone() {
+        out.push("    (\"${s.path}\", \"${s.token}\"),\n")
+    }
+    out.push("]\n// END GENERATED SENTINELS")
+    out
+}
+
+struct Target {
+    path: str,
+    begin: str,
+    end: str,
+    marked: bool,
+    payload: str,
+}
+
+fn run() -> u8 needs { std.sys.Host } {
+    let argv = std.os.args()
+    let check = false
+    if argv.len() > 0 {
+        if argv[0] == "--check" {
+            check = true
+        } else {
+            std.sys.Stdio.eprintln("usage: generate-excludes [--check]")
+            return 2
+        }
+    }
+    let root = match quad.tools.shared.findRoot() {
+        .Some(r) => r,
+        .None => {
+            toolErr("package.blood not found; run from a quad checkout")
+            return 1
+        }
+    }
+    let regPath = "$root/secret-excludes.registry"
+    let regText = match quad.tools.shared.readTextOrNone(regPath) {
+        .Some(t) => t,
+        .None => {
+            toolErr("cannot read $regPath")
+            return 1
+        }
+    }
+    let registry = match quad.parseRegistry(regText) {
+        .Ok(r) => r,
+        .Err(e) => {
+            toolErr(e.msg)
+            return 1
+        }
+    }
+    if registry.entries.is_empty() || registry.sentinels.is_empty() {
+        toolErr("registry sections are empty")
+        return 1
+    }
+    let targets: Vec<Target> = [
+        Target {
+            path: "$root/src/excludes.blood",
+            begin: "// BEGIN GENERATED EXCLUDES",
+            end: "// END GENERATED EXCLUDES",
+            marked: true,
+            payload: hookPayload(registry.entries),
+        },
+        Target {
+            path: "$root/src/registry_tests.blood",
+            begin: "// BEGIN GENERATED SENTINELS",
+            end: "// END GENERATED SENTINELS",
+            marked: true,
+            payload: sentinelPayload(registry),
+        },
+        Target {
+            path: "$root/README.md",
+            begin: quad.DENY_BEGIN.clone(),
+            end: quad.DENY_END.clone(),
+            marked: false,
+            payload: quad.renderDenyList(registry.entries, ""),
+        },
+        Target {
+            path: "$root/AGENTS.md",
+            begin: quad.DENY_BEGIN.clone(),
+            end: quad.DENY_END.clone(),
+            marked: false,
+            payload: quad.renderDenyList(registry.entries, "  "),
+        },
+    ]
+    let failed = false
+    for target in targets {
+        let text = match quad.tools.shared.readTextOrNone(target.path.clone()) {
+            .Some(t) => t,
+            .None => {
+                toolErr("cannot read ${target.path}")
+                return 1
+            }
+        }
+        let replaced = if target.marked {
+            quad.replaceMarkedBlock(text, quad.BlockMarkers { begin: target.begin.clone(), end: target.end.clone() }, target.payload.clone())
+        } else {
+            quad.replaceBlock(text, quad.BlockMarkers { begin: target.begin.clone(), end: target.end.clone() }, target.payload.clone())
+        }
+        let out = match replaced {
+            .Ok(v) => v,
+            .Err(message) => {
+                toolErr("marker not found in ${target.path}: ${target.begin}")
+                let _ = message
+                return 1
+            }
+        }
+        if check {
+            if out != text {
+                toolErr("generated block is stale in ${target.path} (run bash tools/generate-excludes.sh)")
+                failed = true
+            }
+        } else {
+            if !quad.tools.shared.writeText(target.path.clone(), out) {
+                toolErr("cannot write ${target.path}")
+                return 1
+            }
+        }
+    }
+    if failed {
+        return 1
+    }
+    if check {
+        std.sys.Stdio.eprintln("generated deny-list blocks are current")
+    } else {
+        std.sys.Stdio.eprintln("regenerated deny-list in hook, tests, README and AGENTS")
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run()
+    }
+}

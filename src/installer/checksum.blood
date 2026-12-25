@@ -1,0 +1,174 @@
+namespace quad.installer
+
+// Published-artifact download and sha256 verification.
+
+/// Release tag baked fallback, kept in sync with TAG in install.sh by
+/// tools/bump-release (install.sh exports QUAD_TAG at runtime).
+pub const TAG: str = "v2.0.0"
+
+/// Release repo baked fallback, kept in sync with ORG_REPO in install.sh.
+pub const ORG_REPO: str = "organiqlabs/quad"
+
+pub struct DownloadError {
+    pub msg: str,
+}
+
+/// RAW base. Test seam only, documented in README under installer download
+/// overrides: a redirected base supplies both the checksums and the
+/// executable they verify.
+pub fn rawBase(env: std.sys.EnvMap) -> str {
+    match std.sys.EnvMap.get(env, "QUAD_RAW_URL") {
+        .Some(v) => v,
+        .None => match std.sys.EnvMap.get(env, "QUAD_RAW") {
+            .Some(v) => v,
+            .None => "https://raw.githubusercontent.com/$ORG_REPO/${std.sys.EnvMap.get(env, "QUAD_TAG") ?? TAG}",
+        },
+    }
+}
+
+/// Platform suffix for published binaries, e.g. "linux-x86_64".
+pub fn platformSuffix() -> Option<str> {
+    match std.os.target() {
+        .Linux => match std.os.host_arch_raw() {
+            .Some(.X86_64) => .Some("linux-x86_64"),
+            .Some(.Aarch64) => .Some("linux-arm64"),
+            .None => .None,
+        },
+        .MacOs => match std.os.host_arch_raw() {
+            .Some(.Aarch64) => .Some("macos-arm64"),
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+/// The hook binary filename for this platform.
+pub fn hookArtifactName() -> Option<str> {
+    match platformSuffix() {
+        .Some(suffix) => .Some("prepare-commit-msg-$suffix"),
+        .None => .None,
+    }
+}
+
+/// The installer binary filename for this platform.
+pub fn installerArtifactName() -> Option<str> {
+    match platformSuffix() {
+        .Some(suffix) => .Some("installer-$suffix"),
+        .None => .None,
+    }
+}
+
+fn hexDigest(bytes: [u8]) -> str {
+    let digits: [u8] = b"0123456789abcdef"
+    let out: str = ""
+    for b in bytes {
+        std.text.push_scalar(mut out, digits[b.to_u64() / 16].to_u32())
+        std.text.push_scalar(mut out, digits[b.to_u64() % 16].to_u32())
+    }
+    out
+}
+
+/// Lowercase hex sha256 of `bytes`.
+pub fn sha256Bytes(bytes: [u8]) -> str {
+    hexDigest(std.crypto.sha256(bytes))
+}
+
+/// Hex sha256 of a file's contents, None when unreadable.
+pub fn sha256File(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    .Some(sha256Bytes(bytes.view_of()))
+}
+
+fn splitFields(line: str) -> Vec<str> {
+    let owned = std.bytes.of_str(line)
+    let bytes: [u8] = owned.view_of()
+    let fields: Vec<str> = Vec.new()
+    let start = 0u64
+    let i = 0u64
+    while i <= bytes.len {
+        if i == bytes.len || bytes[i] == ' ' || bytes[i] == '\t' {
+            if i > start {
+                fields.push(line[start..i].clone())
+            }
+            start = i + 1
+        }
+        i += 1
+    }
+    fields
+}
+
+/// `awk -v f="$1" '$2 == f { print $1; exit }'` over checksums.txt.
+pub fn publishedSum(text: str, filename: str) -> str {
+    for line in text.split("\n") {
+        let trimmed = line.trim()
+        let fields = splitFields(trimmed)
+        if fields.len() >= 2 && fields[1] == filename {
+            return fields[0].clone()
+        }
+    }
+    ""
+}
+
+fn getBytes(url: str, maxBytes: u64) -> Vec<u8> needs { http.Client } fails { DownloadError } {
+    let req = http.ClientRequest.get(url).with_max_response_bytes(maxBytes)
+    let resp = try { http.Client.execute(req)? } catch {
+        e => fail DownloadError { msg: e.describe() },
+    }
+    if resp.status != 200 {
+        // The caller formats status-specific messages; carry the status here.
+        fail DownloadError { msg: "HTTP ${resp.status} for $url" }
+    }
+    resp.body.clone()
+}
+
+/// Whether `raw` names a local directory instead of an http(s) base URL.
+/// Checkout installs hand the installer the checkout path itself, so a
+/// worktree install verifies against the worktree's own checksums.txt and
+/// binaries rather than a published tag that may not exist yet.
+pub fn isLocalRawBase(raw: str) -> bool {
+    raw.starts_with("/")
+}
+
+/// Fetch `filename` from the raw base as text; fails DownloadError on
+/// transport error, non-200, or (for a local base) a missing file.
+pub fn fetchText(raw: str, filename: str) -> str needs { http.Client, std.sys.Fs } fails { DownloadError } {
+    if isLocalRawBase(raw) {
+        let path = "$raw/$filename"
+        return try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { .. } | std.Malformed { .. } => fail DownloadError { msg: "could not read $path" },
+        }
+    }
+    let bytes = getBytes("$raw/$filename", 16777216)?
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+/// Download once and verify against the published checksum before installing.
+/// A local-directory base reads the file from disk and applies the same
+/// sha256 verification.
+pub fn downloadVerified(raw: str, filename: str, expected: str) -> Vec<u8> needs { http.Client, std.sys.Fs } fails { DownloadError } {
+    let url = "$raw/$filename"
+    if isLocalRawBase(raw) {
+        let bytes = try { std.sys.Fs.read(url)? } catch {
+            std.sys.IoError { .. } => fail DownloadError { msg: "download of $url failed" },
+        }
+        let got = sha256Bytes(bytes.view_of())
+        if got != expected {
+            fail DownloadError { msg: "checksum mismatch for $filename (want $expected, got $got)" }
+        }
+        return bytes.clone()
+    }
+    let req = http.ClientRequest.get(url).with_max_response_bytes(268435456)
+    let resp = try { http.Client.execute(req)? } catch {
+        e => fail DownloadError { msg: e.describe() },
+    }
+    if resp.status != 200 {
+        fail DownloadError { msg: "download of $url failed" }
+    }
+    let got = sha256Bytes(resp.body.view_of())
+    if got != expected {
+        fail DownloadError { msg: "checksum mismatch for $filename (want $expected, got $got)" }
+    }
+    resp.body.clone()
+}

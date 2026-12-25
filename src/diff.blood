@@ -1,0 +1,152 @@
+namespace quad
+
+/// Everything the prompt needs from the staged diff.
+pub struct DiffContext {
+    pub diff: str,
+    pub note: str,
+    pub stat: str,
+    pub branch: str,
+    pub recent: str,
+}
+
+/// Count Unicode code points.
+pub fn charCount(s: str) -> u64 {
+    let n = 0u64
+    for _c in s.chars() {
+        n += 1
+    }
+    n
+}
+
+/// First `n` code points of `s` (byte-boundary safe via decode_char).
+pub fn takeChars(s: str, n: u64) -> str {
+    let out: str = ""
+    let at = 0u64
+    let count = 0u64
+    while count < n && at < s.len() {
+        let d = std.text.decode_char(s, at)
+        out.push(s[at..at + d.len].clone())
+        at += d.len
+        count += 1
+    }
+    out
+}
+
+fn lastNewlineBefore(s: str) -> Option<u64> {
+    let owned = std.bytes.of_str(s)
+    let bytes: [u8] = owned.view_of()
+    loop (i: u64 = bytes.len) {
+        if i == 0 {
+            break .None
+        }
+        if bytes[i - 1] == '\n' {
+            break .Some(i - 1)
+        }
+        continue(i - 1)
+    }
+}
+
+fn lossy(bytes: [u8]) -> str {
+    std.text.from_utf8_lossy(bytes)
+}
+
+/// The byte-accurate `--stat` cap: last 4000 bytes, dropping a possibly
+/// partial first tail line (kept whole when the tail has no newline at all).
+fn capStat(bytes: Vec<u8>) -> str {
+    let cap = STAT_CAP_BYTES
+    if bytes.len() <= cap {
+        return lossy(bytes.view_of())
+    }
+    let before = bytes[bytes.len() - cap - 1]
+    let tailStart = bytes.len() - cap
+    let tail = bytes.slice(tailStart, bytes.len())
+    let stat = ""
+    if before == '\n' {
+        stat = lossy(tail.view_of())
+    } else {
+        let nl: Option<u64> = .None
+        for i in 0..tail.len() {
+            if tail[i] == '\n' {
+                nl = .Some(i)
+                break
+            }
+        }
+        stat = match nl {
+            .Some(k) => {
+                if k + 1 >= tail.len() {
+                    // Subarray after the newline is empty: the reference keeps the tail.
+                    lossy(tail.view_of())
+                } else {
+                    lossy(tail.slice(k + 1, tail.len()).view_of())
+                }
+            }
+            .None => lossy(tail.view_of()),
+        }
+    }
+    "(Diff stat truncated to the last $cap bytes.)\n$stat"
+}
+
+fn diffArgs(extra: Vec<str>) -> Vec<str> {
+    let args: Vec<str> = ["diff", "--no-ext-diff", "--no-textconv", "--cached"]
+    for a in extra {
+        args.push(a.clone())
+    }
+    args.push(".")
+    for e in EXCLUDES {
+        args.push(e.clone())
+    }
+    args
+}
+
+/// Collect everything the prompt needs. None when the staged diff is empty.
+pub fn collectDiff(knobs: Knobs, cwd: str) -> Option<DiffContext> needs { std.sys.Process } {
+    let fullDiff = runGit(diffArgs(["--no-color", "--unified=2"]), cwd, .None).stdout
+    if fullDiff.is_empty() {
+        return .None
+    }
+
+    let diffText = fullDiff.clone()
+    let noteText = ""
+    if charCount(fullDiff) > knobs.maxDiffChars {
+        let cut = takeChars(fullDiff, knobs.maxDiffChars)
+        let trimmed = match lastNewlineBefore(cut) {
+            .Some(idx) => cut[0..idx + 1].clone(),
+            .None => "",
+        }
+        let budgetHint = "input budget ${knobs.maxInputTokens} tokens"
+        if trimmed.is_empty() {
+            noteText = "(Diff truncated to the first ${knobs.maxDiffChars} characters ($budgetHint); no line boundary in the cut.)"
+            diffText = cut.clone()
+        } else {
+            noteText = "(Diff truncated to the first ${knobs.maxDiffChars} characters ($budgetHint); cut at a line boundary.)"
+            diffText = trimmed.clone()
+        }
+    }
+    if !diffText.ends_with("\n") {
+        diffText.push("\n")
+    }
+
+    let statBytes = runGitBytes(diffArgs(["--stat", "--no-color"]), cwd).1
+    let stat = capStat(statBytes)
+
+    let branchText = runGit(["branch", "--show-current"], cwd, .None).stdout
+    let branchFinal = branchText.clone()
+    if branchText.is_empty() {
+        branchFinal = runGit(["rev-parse", "--abbrev-ref", "HEAD"], cwd, .None).stdout
+        if branchFinal.is_empty() || branchFinal == "HEAD" {
+            let short = runGit(["rev-parse", "--short", "HEAD"], cwd, .None).stdout
+            if !short.is_empty() {
+                branchFinal = "detached at $short"
+            }
+        }
+    }
+    let recent = runGit(["log", "-5", "--pretty=format:%s"], cwd, .None).stdout
+
+    .Some(DiffContext {
+        diff: diffText,
+        note: noteText,
+        stat,
+        branch: branchFinal,
+        recent,
+    })
+}

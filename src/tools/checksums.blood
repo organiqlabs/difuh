@@ -1,0 +1,111 @@
+namespace quad.tools.checksums
+
+// Regenerate checksums.txt: sha256 of the published artifacts plus
+// install.sh, in deterministic order. `--check` instead verifies the file.
+
+const PLATFORM_SUFFIXES: [str; 3] = ["linux-x86_64", "linux-arm64", "macos-arm64"]
+
+fn toolErr(message: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("checksums: $message")
+}
+
+fn existsQuiet(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Names of published artifacts present in the tree, in checksum order.
+pub fn artifactNames(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = ["install.sh"]
+    for suffix in PLATFORM_SUFFIXES {
+        let hook = "prepare-commit-msg-$suffix"
+        if existsQuiet("$root/$hook") {
+            names.push(hook.clone())
+        }
+        let installer = "installer-$suffix"
+        if existsQuiet("$root/$installer") {
+            names.push(installer.clone())
+        }
+    }
+    names
+}
+
+/// `<sha256>  <name>` lines for the artifacts present under `root`.
+pub fn artifactLines(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let lines: Vec<str> = Vec.new()
+    for name in artifactNames(root) {
+        match quad.installer.sha256File("$root/$name") {
+            .Some(hash) => lines.push("$hash  $name"),
+            .None => {}
+        }
+    }
+    lines
+}
+
+fn run() -> u8 needs { std.sys.Host } {
+    let argv = std.os.args()
+    let check = false
+    if argv.len() > 0 {
+        if argv[0] == "--check" {
+            check = true
+        } else {
+            std.sys.Stdio.eprintln("usage: checksums [--check]")
+            return 2
+        }
+    }
+    let root = match quad.tools.shared.findRoot() {
+        .Some(r) => r,
+        .None => {
+            toolErr("package.blood not found; run from a quad checkout")
+            return 1
+        }
+    }
+    let lines = artifactLines(root)
+    let content = "${std.text.join(lines, "\n")}\n"
+    let sumsPath = "$root/checksums.txt"
+    if check {
+        let existing = match quad.tools.shared.readTextOrNone(sumsPath) {
+            .Some(t) => t,
+            .None => {
+                toolErr("cannot read $sumsPath")
+                return 1
+            }
+        }
+        if existing == content {
+            std.sys.Stdio.eprintln("checksums: checksums.txt matches the published artifacts")
+            return 0
+        }
+        let actual = lines.clone()
+        let expected: Vec<str> = Vec.new()
+        for line in existing.split("\n") {
+            if !line.is_empty() {
+                expected.push(line.clone())
+            }
+        }
+        let count = if actual.len() > expected.len() { actual.len() } else { expected.len() }
+        loop (i: u64 = 0) {
+            if i >= count {
+                break
+            }
+            let a = if i < actual.len() { actual[i].clone() } else { "" }
+            let e = if i < expected.len() { expected[i].clone() } else { "" }
+            if a != e {
+                std.sys.Stdio.eprintln("${i + 1}c${i + 1}\n< $a\n---\n> $e")
+            }
+            continue(i + 1)
+        }
+        return 1
+    }
+    if !quad.tools.shared.writeText(sumsPath, content) {
+        toolErr("cannot write $sumsPath")
+        return 1
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run()
+    }
+}

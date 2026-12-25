@@ -1,0 +1,142 @@
+namespace quad.tools.shared
+
+// Shared subprocess and checkout helpers for the gate tools in tools/.
+
+/// Release-bearing files: every tracked file that embeds a TAG or repo
+/// literal. The version gate, the bump generator, and their fixtures share
+/// this list so a new release-bearing file cannot be missing from one of
+/// them. The literals stay in these files because `curl | bash` installs
+/// have no sibling file to read.
+pub const RELEASE_FILES: [str; 3] = ["install.sh", "README.md", "src/installer/checksum.blood"]
+
+pub struct CmdOut {
+    pub code: Option<u64>,
+    pub stdout: str,
+    pub stderr: str,
+}
+
+/// Entry list ("K=V") for a child environment replacing the inherited one.
+pub fn envMapEntries(env: std.sys.EnvMap) -> Vec<str> {
+    let entries: Vec<str> = Vec.new()
+    for e in std.sys.EnvMap.entries_bytes(env) {
+        let key = std.text.from_utf8_lossy(e.key.view_of())
+        let value = std.text.from_utf8_lossy(e.value.view_of())
+        entries.push("$key=$value")
+    }
+    entries
+}
+
+/// Run a command capturing stdout/stderr; code is None on spawn failure or
+/// death by signal. `env` Some replaces the child environment outright.
+pub fn runCapture(program: str, args: Vec<str>, cwd: str, env: Option<Vec<str>>) -> CmdOut needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command(program)
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    if !cwd.is_empty() {
+        std.sys.in_dir(mut cmd, cwd)
+    }
+    if env is .Some(entries) {
+        cmd.env = .Some(entries.clone())
+    }
+    let r = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { .. } => return CmdOut { code: .None, stdout: "", stderr: "" }
+    }
+    match r.status {
+        .Code { code } => CmdOut { code: .Some(code.to_u64()), stdout: r.stdout.clone(), stderr: r.stderr.clone() },
+        _ => CmdOut { code: .None, stdout: r.stdout.clone(), stderr: r.stderr.clone() },
+    }
+}
+
+fn existsQuiet(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Locate the checkout root by walking textual parents from "." looking for
+/// package.blood. Returns "." when run at the root itself.
+pub fn findRoot() -> Option<str> needs { std.sys.Fs } {
+    let prefixes: [str; 5] = ["", "../", "../../", "../../../", "../../../../"]
+    for prefix in prefixes {
+        if existsQuiet("${prefix}package.blood") {
+            if prefix.is_empty() {
+                return .Some(".")
+            }
+            let trimmed = prefix[0..prefix.len() - 1].clone()
+            return .Some(trimmed)
+        }
+    }
+    .None
+}
+
+/// `vX.Y.Z` with ASCII digits.
+pub fn isVersionTag(s: str) -> bool {
+    let owned = std.bytes.of_str(s)
+    let bytes: [u8] = owned.view_of()
+    if bytes.len < 6 || bytes[0] != 'v' {
+        return false
+    }
+    let parts = s.split(".")
+    if parts.len() != 3 {
+        return false
+    }
+    let first = parts[0].clone()
+    if first.len() < 2 || !first.starts_with("v") {
+        return false
+    }
+    let p0 = std.bytes.of_str(first)
+    let p1 = std.bytes.of_str(parts[1].clone())
+    let p2 = std.bytes.of_str(parts[2].clone())
+    allDigits(p0.view_of()[1..p0.len()]) && allDigits(p1.view_of()) && allDigits(p2.view_of())
+}
+
+fn allDigits(bytes: [u8]) -> bool {
+    if bytes.len == 0 {
+        return false
+    }
+    for b in bytes {
+        if b < '0' || b > '9' {
+            return false
+        }
+    }
+    true
+}
+
+/// `owner/name` with the repo-name character set.
+pub fn isRepo(s: str) -> bool {
+    let parts = s.split("/")
+    if parts.len() != 2 {
+        return false
+    }
+    for part in parts.clone() {
+        let owned = std.bytes.of_str(part)
+        let bytes: [u8] = owned.view_of()
+        if bytes.len == 0 {
+            return false
+        }
+        for b in bytes {
+            let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '-'
+            if !ok {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Read a text file, None on any failure.
+pub fn readTextOrNone(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => return .None,
+    }
+    .Some(text.clone())
+}
+
+/// Write a text file; false on failure.
+pub fn writeText(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let made = try { std.sys.Fs.write(path, std.bytes.of_str(text))?; true } catch {
+        std.sys.IoError { .. } => false,
+    }
+    made
+}

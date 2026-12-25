@@ -1,0 +1,186 @@
+namespace quad
+
+// Canonical knob constants and environment validation for the hook.
+// The documentation generators mirror these values; change them here only.
+
+pub const DEFAULT_MODEL: str = "gemini-3.5-flash-lite"
+pub const DEFAULT_MAX_INPUT_TOKENS: u64 = 8000
+pub const DEFAULT_TIMEOUT: u64 = 20
+pub const CHARS_PER_TOKEN: u64 = 3
+pub const PROMPT_OVERHEAD_CHARS: u64 = 6000
+pub const MIN_DIFF_CHARS: u64 = 2000
+pub const BODY_WRAP_WIDTH: u64 = 82
+pub const SUBJECT_WRAP_WIDTH: u64 = 60
+pub const DETAIL_TEXT_MINIMAL: str = "Minimal:  Subject line + single paragraph of technical reasoning."
+pub const DETAIL_TEXT_STANDARD: str = "Standard: Multi-paragraph technical justification: problem and solution."
+pub const DETAIL_TEXT_DETAILED: str = "Detailed: Exhaustive docs: before/after state, logic flow, architectural implications."
+
+/// Digit ceiling for GEMINI_MAX_INPUT_TOKENS.
+pub const MAX_DIGITS_TOKENS: u64 = 9
+/// Digit ceiling for GEMINI_MAX_DIFF_CHARS.
+pub const MAX_DIGITS_DIFF: u64 = 15
+/// Digit ceiling for GEMINI_TIMEOUT.
+pub const MAX_DIGITS_TIMEOUT: u64 = 2
+/// Byte cap applied to `git diff --stat` output.
+pub const STAT_CAP_BYTES: u64 = 4000
+/// Byte cap applied to API responses (10 MiB).
+pub const MAX_RESPONSE_BYTES: u64 = 10485760
+
+/// Derived diff cap for an input-token budget: chars per token minus prompt overhead, floored.
+pub fn deriveDiffCap(tokenBudget: u64) -> u64 {
+    let prod = tokenBudget * CHARS_PER_TOKEN
+    if prod <= PROMPT_OVERHEAD_CHARS + MIN_DIFF_CHARS {
+        MIN_DIFF_CHARS
+    } else {
+        prod - PROMPT_OVERHEAD_CHARS
+    }
+}
+
+fn isModelChar(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == '-'
+}
+
+/// `^[A-Za-z0-9._-]+$`
+pub fn isValidModel(model: str) -> bool {
+    let owned = std.bytes.of_str(model)
+    let bytes: [u8] = owned.view_of()
+    if bytes.len == 0 {
+        return false
+    }
+    for b in bytes {
+        if !isModelChar(b) {
+            return false
+        }
+    }
+    true
+}
+
+/// Fallback policy: non-numeric, over-long, or zero-style values fall back.
+/// Leading zeros are parsed as decimal.
+pub fn validateUint(value: Option<str>, maxDigits: u64, fallback: u64) -> u64 {
+    if value is .None {
+        return fallback
+    }
+    let text = match value {
+        .Some(v) => v,
+        .None => return fallback,
+    }
+    let owned = std.bytes.of_str(text)
+    let bytes: [u8] = owned.view_of()
+    if bytes.len == 0 || bytes.len > maxDigits {
+        return fallback
+    }
+    for b in bytes {
+        if b < '0' || b > '9' {
+            return fallback
+        }
+    }
+    let n = try { std.num.parse_u64(text)? } catch {
+        std.Malformed { .. } | std.Overflow { .. } => return fallback,
+    }
+    if n == 0 { fallback } else { n }
+}
+
+/// The resolved hook knobs.
+pub struct Knobs {
+    pub model: str,
+    /// Test-seam override (GEMINI_API_URL); when None the provider builds the default URL.
+    pub apiUrl: Option<str>,
+    pub maxDiffChars: u64,
+    pub maxInputTokens: u64,
+    pub timeout: u64,
+    pub detail: str,
+    pub detailText: str,
+}
+
+pub struct KnobResult {
+    pub knobs: Knobs,
+    pub warnings: Vec<str>,
+}
+
+/// Look up `name` in an environment map (None when absent).
+pub fn envGet(env: std.sys.EnvMap, name: str) -> Option<str> {
+    std.sys.EnvMap.get(env, name)
+}
+
+/// Resolve all knobs from the environment, collecting warnings in order.
+pub fn resolveKnobs(env: std.sys.EnvMap) -> KnobResult {
+    let warnings: Vec<str> = Vec.new()
+    let rawModel = match envGet(env, "GEMINI_MODEL") {
+        .Some(v) => if v.is_empty() { DEFAULT_MODEL.clone() } else { v },
+        .None => DEFAULT_MODEL.clone(),
+    }
+    let modelValid = isValidModel(rawModel)
+    let model = if modelValid { rawModel.clone() } else { DEFAULT_MODEL.clone() }
+
+    let maxInputTokens = validateUint(envGet(env, "GEMINI_MAX_INPUT_TOKENS").clone(), MAX_DIGITS_TOKENS, DEFAULT_MAX_INPUT_TOKENS)
+    let tokenDerived = deriveDiffCap(maxInputTokens)
+    let maxDiffChars = tokenDerived
+    if envGet(env, "GEMINI_MAX_DIFF_CHARS") is .Some(v) {
+        if !v.is_empty() {
+            maxDiffChars = validateUint(.Some(v.clone()), MAX_DIGITS_DIFF, tokenDerived)
+        }
+    }
+    // The token budget is a hard ceiling; an explicit override may only narrow.
+    if maxDiffChars > tokenDerived {
+        maxDiffChars = tokenDerived
+    }
+
+    let timeout = validateUint(envGet(env, "GEMINI_TIMEOUT").clone(), MAX_DIGITS_TIMEOUT, DEFAULT_TIMEOUT)
+
+    let rawDetail = match envGet(env, "GEMINI_DETAIL_LEVEL") {
+        .Some(v) => v,
+        .None => "minimal",
+    }
+    let detailText = match std.text.lower(rawDetail) {
+        "minimal" => DETAIL_TEXT_MINIMAL.clone(),
+        "standard" => DETAIL_TEXT_STANDARD.clone(),
+        "detailed" => DETAIL_TEXT_DETAILED.clone(),
+        _ => {
+            warnings.push("GEMINI_DETAIL_LEVEL '$rawDetail' is not one of minimal|standard|detailed; using minimal")
+            DETAIL_TEXT_MINIMAL.clone()
+        }
+    }
+    let detail = match std.text.lower(rawDetail) {
+        "standard" => "standard",
+        "detailed" => "detailed",
+        _ => "minimal",
+    }
+
+    // The reference validates the detail level before the model; preserve warning order.
+    if !modelValid {
+        warnings.push("GEMINI_MODEL '$rawModel' is not a valid model id; using '$DEFAULT_MODEL'")
+    }
+
+    // Test seam only, documented in README under "Endpoint overrides": a redirected
+    // URL receives the full staged diff and the API key header; never set it in production.
+    let apiUrl = envGet(env, "GEMINI_API_URL").clone()
+
+    KnobResult {
+        knobs: Knobs {
+            model,
+            apiUrl,
+            maxDiffChars,
+            maxInputTokens,
+            timeout,
+            detail,
+            detailText,
+        },
+        warnings,
+    }
+}
+
+/// Append every canonical constant as `NAME<TAB>value\n` (the `--print-knobs` side door).
+pub fn appendKnobs(mut out: str) {
+    out.push("DEFAULT_MODEL\t$DEFAULT_MODEL\n")
+    out.push("DEFAULT_MAX_INPUT_TOKENS\t$DEFAULT_MAX_INPUT_TOKENS\n")
+    out.push("DEFAULT_TIMEOUT\t$DEFAULT_TIMEOUT\n")
+    out.push("CHARS_PER_TOKEN\t$CHARS_PER_TOKEN\n")
+    out.push("PROMPT_OVERHEAD_CHARS\t$PROMPT_OVERHEAD_CHARS\n")
+    out.push("MIN_DIFF_CHARS\t$MIN_DIFF_CHARS\n")
+    out.push("BODY_WRAP_WIDTH\t$BODY_WRAP_WIDTH\n")
+    out.push("SUBJECT_WRAP_WIDTH\t$SUBJECT_WRAP_WIDTH\n")
+    out.push("DETAIL_TEXT_MINIMAL\t$DETAIL_TEXT_MINIMAL\n")
+    out.push("DETAIL_TEXT_STANDARD\t$DETAIL_TEXT_STANDARD\n")
+    out.push("DETAIL_TEXT_DETAILED\t$DETAIL_TEXT_DETAILED\n")
+}

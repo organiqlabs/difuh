@@ -1,0 +1,71 @@
+namespace quad
+
+/// Split into lines the way sed sees them: a trailing newline terminates the
+/// last line; it is not a new line.
+pub fn linesOf(s: str) -> Vec<str> {
+    let parts = s.split("\n")
+    if s.ends_with("\n") {
+        let n = parts.len()
+        if n > 0 {
+            return parts.slice(0, n - 1)
+        }
+    }
+    parts
+}
+
+/// Inverse of `linesOf`: always terminates the last line with a newline.
+pub fn emitLines(lines: Vec<str>) -> str {
+    if lines.is_empty() {
+        return ""
+    }
+    let joined = std.text.join(lines, "\n")
+    "$joined\n"
+}
+
+/// Strip trailing `\n` characters only (the shell `$(...)` convention).
+pub fn stripTrailingNewlines(s: str) -> str {
+    let owned = std.bytes.of_str(s)
+    let bytes: [u8] = owned.view_of()
+    let end = bytes.len
+    while end > 0 && bytes[end - 1] == '\n' {
+        end -= 1
+    }
+    if end == bytes.len {
+        s.clone()
+    } else {
+        s[0..end].clone()
+    }
+}
+
+/// True when `c` is in the `[ \t\r\v\f]` blank class used by the sed-faithful helpers.
+pub fn isBlankChar(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\r' || b == 11 || b == 12
+}
+
+/// True when the line contains any character outside the blank class.
+pub fn hasNonBlank(line: str) -> bool {
+    let owned = std.bytes.of_str(line)
+    let bytes: [u8] = owned.view_of()
+    for b in bytes {
+        if !isBlankChar(b) {
+            return true
+        }
+    }
+    false
+}
+
+/// Drop leading whitespace-only lines; the sed output convention keeps the
+/// trailing newline (`emitLines`).
+pub fn dropLeadingBlankLinesSed(s: str) -> str {
+    let lines = linesOf(s)
+    let n = lines.len()
+    loop (i: u64 = 0) {
+        if i >= n {
+            break ""
+        }
+        if hasNonBlank(lines[i].clone()) {
+            break emitLines(lines.slice(i, n))
+        }
+        continue(i + 1)
+    }
+}

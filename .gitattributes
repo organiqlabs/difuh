@@ -1,15 +1,9 @@
-# Keep the hook, harness and installer LF-only on every clone — a CRLF-mangled
-# bash shebang fails on checkout on Windows with core.autocrlf=true.
-prepare-commit-msg text eol=lf
-prepare-commit-msg.test.sh text eol=lf
+# Keep the bootstrap and checksums LF-only on every clone — a CRLF-mangled
+# shebang fails on checkout on Windows with core.autocrlf=true.
 install.sh text eol=lf
-install.test.sh text eol=lf
-check-version.sh text eol=lf
-check-version.test.sh text eol=lf
-# checksums.txt is fetched raw by the installer, but pin LF for any checkout too.
 checksums.txt text eol=lf
-# Source archives (git archive) need only the runtime files; drop dev/audit files.
+# Published native binaries: never let git apply text conversions to them.
+prepare-commit-msg-* binary
+installer-* binary
+# Source archives (git archive) need only the runtime files; drop dev docs.
 AGENTS.md export-ignore
-prepare-commit-msg.test.sh export-ignore
-install.test.sh export-ignore
-check-version.test.sh export-ignore

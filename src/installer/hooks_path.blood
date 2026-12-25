@@ -1,0 +1,274 @@
+namespace quad.installer
+
+// Git hooks-directory resolution, ownership bookkeeping, and uninstall restoration.
+
+pub const HOOK_NAME: str = "prepare-commit-msg"
+pub const MANAGED_KEY: str = "quad.hooksPathManaged"
+
+/// Installer context: the environment git subprocesses inherit (replaced
+/// outright, so tests can sandbox HOME/gitconfig without touching the real
+/// ones) plus stderr reporting.
+pub struct InstallerCtx {
+    pub env: std.sys.EnvMap,
+}
+
+pub fn errOut(message: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("quad-install: $message")
+}
+
+fn envEntries(env: std.sys.EnvMap) -> Vec<str> {
+    let entries: Vec<str> = Vec.new()
+    for e in std.sys.EnvMap.entries_bytes(env) {
+        let key = std.text.from_utf8_lossy(e.key.view_of())
+        let value = std.text.from_utf8_lossy(e.value.view_of())
+        entries.push("$key=$value")
+    }
+    entries
+}
+
+/// Run git with the context environment replacing the child environment.
+pub fn ctxGit(ctx: InstallerCtx, args: Vec<str>) -> quad.GitRun needs { std.sys.Process } {
+    quad.runGit(args, "", .Some(envEntries(ctx.env)))
+}
+
+/// Run `git config --global ...`; callers use `.stdout` and/or `.ok` explicitly.
+fn gitConfig(ctx: InstallerCtx, args: Vec<str>) -> quad.GitRun needs { std.sys.Process } {
+    let full: Vec<str> = ["config", "--global"]
+    for a in args {
+        full.push(a.clone())
+    }
+    ctxGit(ctx, full)
+}
+
+fn envGetCtx(env: std.sys.EnvMap, name: str) -> Option<str> {
+    std.sys.EnvMap.get(env, name)
+}
+
+fn requireHome(env: std.sys.EnvMap) -> Option<str> needs { std.sys.Stdio } {
+    match envGetCtx(env, "HOME") {
+        .Some(home) => {
+            if home.is_empty() {
+                errOut("HOME is not set; cannot resolve the global git hooks directory. Set HOME, or pass --dir PATH / --all ROOT to install into specific repositories.")
+                .None
+            } else {
+                .Some(home.clone())
+            }
+        }
+        .None => {
+            errOut("HOME is not set; cannot resolve the global git hooks directory. Set HOME, or pass --dir PATH / --all ROOT to install into specific repositories.")
+            .None
+        }
+    }
+}
+
+/// Expand ~/ and bare ~; absolute paths pass through; relative paths are rejected.
+pub fn expandHooksPath(value: str, env: std.sys.EnvMap) -> Option<str> needs { std.sys.Stdio } {
+    if value.starts_with("~/") {
+        match requireHome(env) {
+            .Some(home) => .Some("$home/${value[2..value.len()].clone()}"),
+            .None => .None,
+        }
+    } else if value == "~" {
+        requireHome(env)
+    } else if value.starts_with("/") {
+        .Some(value.clone())
+    } else {
+        .None
+    }
+}
+
+pub fn globalHooksDir(ctx: InstallerCtx) -> Option<str> needs { std.sys.Process, std.sys.Stdio } {
+    let hp = gitConfig(ctx, ["core.hooksPath"]).stdout
+    if !hp.is_empty() {
+        match expandHooksPath(hp, ctx.env) {
+            .Some(expanded) => return .Some(expanded.clone()),
+            .None => {
+                errOut("global core.hooksPath '$hp' is relative; git resolves it relative to each repo's hook working directory, so there is no single directory quad can install into. Set an absolute path (e.g. git config --global core.hooksPath \"$$HOME/.config/git/hooks\") or pass --dir/--all.")
+                return .None
+            }
+        }
+    }
+    let home = match requireHome(ctx.env) {
+        .Some(h) => h,
+        .None => return .None,
+    }
+    let xdg = "$home/.config"
+    match envGetCtx(ctx.env, "XDG_CONFIG_HOME") {
+        .Some(v) => {
+            if v.starts_with("/") {
+                return .Some("$v/git/hooks")
+            }
+            errOut("XDG_CONFIG_HOME='$v' is relative; ignoring it")
+            .Some("$xdg/git/hooks")
+        }
+        .None => .Some("$xdg/git/hooks"),
+    }
+}
+
+pub fn managedHooksDir(ctx: InstallerCtx) -> str needs { std.sys.Process } {
+    gitConfig(ctx, [MANAGED_KEY]).stdout
+}
+
+/// Claim outcome: already-set (a hooksPath existed; untouched), claimed
+/// (quad set hooksPath; ownership recorded unless that best-effort write
+/// failed, which is noted but still a claim), or failed (hooksPath could
+/// not be set at all — the only outcome callers treat as an error).
+@derive(std.Eq, std.Show, Copy)
+pub enum ClaimOutcome {
+    AlreadySet,
+    Claimed,
+    Failed,
+}
+
+/// Install side: claim the global hooksPath when unset, record ownership, and warn loudly.
+pub fn claimGlobalHooksPath(hd: str, ctx: InstallerCtx) -> ClaimOutcome needs { std.sys.Process, std.sys.Stdio } {
+    let current = gitConfig(ctx, ["core.hooksPath"])
+    if !current.stdout.is_empty() {
+        return .AlreadySet
+    }
+    // git config exits 1 for an absent key; any other failure means the read failed.
+    if !current.ok && current.status != .Some(1u64) {
+        errOut("installed, but could not read global core.hooksPath; run: git config --global core.hooksPath '$hd'")
+        return .Failed
+    }
+    if !gitConfig(ctx, ["core.hooksPath", hd.clone()]).ok {
+        errOut("installed, but could not set global core.hooksPath; run: git config --global core.hooksPath '$hd'")
+        return .Failed
+    }
+    errOut("WARNING: global core.hooksPath makes Git ignore every repository's .git/hooks directory.")
+    errOut("WARNING: pre-existing repo-local hooks will stop running; use --dir PATH or --all ROOT for a narrower install.")
+    errOut("set global core.hooksPath to $hd — quad now runs in every git repository")
+    if !gitConfig(ctx, [MANAGED_KEY, hd.clone()]).ok {
+        errOut("note: could not record ownership of core.hooksPath; --uninstall will leave it in place")
+    }
+    .Claimed
+}
+
+/// Release outcome: released (quad owned the path and it was unset),
+/// kept-other-hooks (owned, but other hooks share the directory so the path
+/// stays, with a note), not-managed (nothing owned to release), or failed
+/// (the unset itself failed — the only outcome callers treat as an error).
+@derive(std.Eq, std.Show, Copy)
+pub enum ReleaseOutcome {
+    Released,
+    KeptOtherHooks,
+    NotManaged,
+    Failed,
+}
+
+fn otherHookNames(hd: str) -> Vec<str> needs { std.sys.Fs } {
+    let exists = try { std.sys.Fs.exists(hd)? } catch {
+        std.sys.IoError { .. } => return Vec.new()
+    }
+    if !exists {
+        return Vec.new()
+    }
+    let others: Vec<str> = Vec.new()
+    let entries = try { std.sys.Fs.list(hd)? } catch {
+        std.sys.IoError { .. } => return Vec.new()
+    }
+    for e in entries {
+        if !e.name.starts_with(HOOK_NAME) {
+            others.push(e.name.clone())
+        }
+    }
+    others
+}
+
+/// Uninstall side: restore per-repo hooks only when quad set the path and owns it.
+pub fn releaseGlobalHooksPath(hd: str, ctx: InstallerCtx) -> ReleaseOutcome needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
+    let cur = gitConfig(ctx, ["core.hooksPath"]).stdout
+    let managed = managedHooksDir(ctx)
+    let expanded = if cur.is_empty() {
+        ""
+    } else {
+        match expandHooksPath(cur, ctx.env) {
+            .Some(v) => v,
+            .None => "",
+        }
+    }
+    if !managed.is_empty() && managed == hd && expanded == hd {
+        let others = otherHookNames(hd)
+        if others.is_empty() {
+            if !gitConfig(ctx, ["--unset", MANAGED_KEY]).ok {
+                errOut("note: could not clear the quad ownership record for core.hooksPath")
+            }
+            if gitConfig(ctx, ["--unset", "core.hooksPath"]).ok {
+                errOut("removed the global core.hooksPath quad set — per-repo .git/hooks are active again")
+                return .Released
+            }
+            errOut("could not unset global core.hooksPath; restore per-repo hooks with: git config --global --unset core.hooksPath")
+            return .Failed
+        }
+        errOut("note: global core.hooksPath still points at $hd (other hooks live there); restore per-repo hooks with: git config --global --unset core.hooksPath")
+        return .KeptOtherHooks
+    }
+    if !cur.is_empty() && expanded == hd {
+        errOut("note: global core.hooksPath still points at $hd; restore per-repo hooks with: git config --global --unset core.hooksPath")
+    }
+    .NotManaged
+}
+
+pub fn repoHooksDir(repo: str, ctx: InstallerCtx) -> Option<str> needs { std.sys.Process } {
+    let hd = ctxGit(ctx, ["-C", repo.clone(), "rev-parse", "--git-path", "hooks"]).stdout
+    if hd.is_empty() {
+        return .None
+    }
+    if hd.starts_with("/") {
+        .Some(hd.clone())
+    } else {
+        .Some(std.path.normalize(std.path.join(repo, hd)))
+    }
+}
+
+fn containsBytes(haystack: Vec<u8>, needle: str) -> bool {
+    let needleBytes = std.bytes.of_str(needle)
+    let h: [u8] = haystack.view_of()
+    let n: [u8] = needleBytes.view_of()
+    if n.len == 0 || n.len > h.len {
+        return n.len == 0
+    }
+    loop (start: u64 = 0) {
+        if start + n.len > h.len {
+            break false
+        }
+        let matched = true
+        let k = 0u64
+        while k < n.len {
+            if h[start + k] != n[k] {
+                matched = false
+                break
+            }
+            k += 1
+        }
+        if matched {
+            break true
+        }
+        continue(start + 1)
+    }
+}
+
+/// Ownership check, not a version check: the native hook binary carries its
+/// warning strings, older Bun bundles carry the JS-safe marker, still older
+/// bundles carry the distinctive preamble, and the original quad shell hook
+/// carried a warning-prefix form. Recognising these lets an upgraded
+/// installer upgrade or uninstall its own hook without --force while
+/// refusing a foreign one.
+pub fn looksLikeQuadHook(path: str) -> bool needs { std.sys.Fs } {
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { .. } => return false
+    }
+    if containsBytes(bytes, "quad-hook-signature: managed") {
+        return true
+    }
+    if containsBytes(bytes, "warn() { printf 'quad: ") {
+        return true
+    }
+    if containsBytes(bytes, "quad: bun not found") && containsBytes(bytes, "exec bun \"$0\" \"$@\"") {
+        return true
+    }
+    if containsBytes(bytes, "GEMINI_API_KEY not set; skipping") && containsBytes(bytes, "quad: ") {
+        return true
+    }
+    false
+}

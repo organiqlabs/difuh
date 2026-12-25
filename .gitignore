@@ -1,5 +1,5 @@
-# Bun/TypeScript build and dependency output
-node_modules/
+# Blood build/store output
+.blood/
 dist/
 *.log
 .serena/

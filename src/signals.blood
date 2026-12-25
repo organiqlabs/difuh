@@ -1,0 +1,53 @@
+namespace quad
+
+/// Native SIGINT/SIGTERM traps (see native/trap.c). The C handler unlinks the
+/// registered draft sibling (if any) and _exit()s 130/143, mirroring the
+/// reference hook's process.on handlers. Only the hook main installs them.
+extern service QuadTrap {
+    fn install() = "quad_trap_install";
+    fn set_sibling(p: std.ffi.CStr) = "quad_set_sibling";
+    fn clear_sibling() = "quad_clear_sibling";
+}
+
+/// One hook invocation's cleanup state: the path of the half-written draft
+/// sibling that an interrupt must unlink. Owned by the caller.
+pub struct RunContext {
+    pub sibling: str,
+}
+
+pub fn newRunContext() -> RunContext {
+    RunContext { sibling: "" }
+}
+
+/// Register `path` as the sibling the signal handler must unlink.
+pub fn setSibling(path: str) needs { quad.QuadTrap } {
+    provide { std.mem.Arena } {
+        let cs = try { std.ffi.CStr.from_str(path)? } catch {
+            std.Malformed { .. } => return,
+        }
+        QuadTrap.set_sibling(cs)
+    }
+}
+
+/// Clear the registered sibling (the write completed or was discarded).
+pub fn clearSibling() needs { quad.QuadTrap } {
+    QuadTrap.clear_sibling()
+}
+
+/// Install the INT/TERM traps. Any abort exits with the conventional status.
+pub fn installSignalTraps() needs { quad.QuadTrap } {
+    QuadTrap.install()
+}
+
+/// Unlink the half-written draft sibling, if any; best effort.
+pub fn cleanup(mut ctx: RunContext) needs { std.sys.Fs, quad.QuadTrap } {
+    if ctx.sibling.is_empty() {
+        return
+    }
+    let sibling = ctx.sibling.clone()
+    ctx.sibling = ""
+    clearSibling()
+    let _removed = try { std.sys.Fs.remove(sibling)?; true } catch {
+        std.sys.IoError { .. } => false,
+    }
+}

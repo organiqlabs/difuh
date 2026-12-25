@@ -1,32 +1,43 @@
 # Releasing quad
 
-A release is a **tag**, not a worktree: `install.sh` downloads `installer.ts`,
-`prepare-commit-msg` and `checksums.txt` from the `TAG` ref on GitHub. Users need Bun 1.4+
-at commit time. There is no CI, so every check below is local
-and must be run by hand. Skipping a step ships an installer that refuses its own hook.
+A release is a **tag**, not a worktree: `install.sh` downloads
+`installer-<platform>`, `prepare-commit-msg-<platform>` and `checksums.txt`
+from the `TAG` ref on GitHub. Users need nothing beyond git, `curl`, and
+`awk`/`sha256sum` (or `shasum`) for the piped install — the hook and installer
+are native binaries. There is no CI, so every check below is local and must
+be run by hand. Skipping a step ships an installer that refuses its own hook.
+
+Published binaries are per-platform. `sh tools/build.sh` builds the host
+platform's pair (`linux-x86_64`, `linux-arm64`, or `macos-arm64`); building a
+platform you are not running on needs a Clang sysroot for that target
+(`sh tools/build.sh <triple>` passes `--target` through). A release that
+should cover all three platforms must be built on (or for) each of them and
+the binaries committed before checksums are regenerated.
 
 ## Single source of truth
 
-`TAG=` in `install.sh` is the one authoritative version. It has to be embedded there
-because the documented install path is `curl … | bash` — there is no sibling file to read.
-The `usage()` examples interpolate `${TAG}`, so they follow a bump automatically.
+`TAG=` in `install.sh` is the one authoritative version. It has to be embedded
+there because the documented install path is `curl … | sh` — there is no
+sibling file to read.
 
-Read it through the installer's stable reader — `bash install.sh --print-tag` — rather than
-parsing the assignment. `tools/check-version.ts` and `tests/version.test.ts` use that reader, so a
-quoting or formatting change cannot silently break the gate; a reader that does not return a
-`vX.Y.Z` tag fails the check.
+Read it through the installer's stable reader — `sh install.sh --print-tag` —
+rather than parsing the assignment. `tools/check-version.sh` and the version
+tests use that reader, so a quoting or formatting change cannot silently
+break the gate; a reader that does not return a `vX.Y.Z` tag fails the
+check.
 
-The installer consumes the tag at runtime: `install.sh` exports `QUAD_TAG` before exec'ing
-`src/installer/main.ts`, and `rawBase()` in `src/installer/checksum.ts` reads the same variable.
-Both keep a baked fallback for a standalone `bun installer.ts --print-tag`; those literals are
-release-bearing too.
+The installer consumes the tag at runtime: `install.sh` exports `QUAD_TAG`
+before exec'ing the installer binary, and `rawBase()` in
+`src/installer/checksum.blood` reads the same variable. Both keep a baked
+fallback (`TAG`/`ORG_REPO` constants in `checksum.blood`) for a standalone
+installer binary; those literals are release-bearing too.
 
-The other release-bearing files are `README.md` (two GitHub URLs) and the embedded fallbacks
-in `src/installer/main.ts` and `src/installer/checksum.ts`. `bun run check-version` scans exactly
-`install.sh`, `README.md`, `src/installer/main.ts` and `src/installer/checksum.ts` (the allowlist
-in `tools/check-version.ts`); it fails if any disagrees with `TAG`. Unrelated tracked docs may
-quote historical versions without blocking a bump, so no exemption edits are needed when
-new docs are added. `AGENTS.md` deliberately names no version.
+The release-bearing files are exactly `install.sh`, `README.md`, and
+`src/installer/checksum.blood` (the allowlist in `src/tools/shared.blood`,
+`RELEASE_FILES`). `sh tools/check-version.sh` scans exactly those files; it
+fails if any disagrees with `TAG`. Unrelated tracked docs may quote
+historical versions without blocking a bump, so no exemption edits are
+needed when new docs are added. `AGENTS.md` deliberately names no version.
 
 ## Preflight
 
@@ -40,46 +51,51 @@ Do not release from a dirty tree or from a branch other than `main`.
 
 ## Steps
 
-1. **Pick the new version** `vX.Y.Z` (SemVer) and bump every release literal with the
-   generator. It rewrites `TAG` in `install.sh`, both `README.md` URLs, and the baked
-   fallbacks in `src/installer/main.ts` / `src/installer/checksum.ts`, then rebuilds the
-   bundles and regenerates `checksums.txt` (steps 2-3 below). Add `--repo owner/name` to
-   retarget a fork the same way:
+1. **Pick the new version** `vX.Y.Z` (SemVer) and bump every release literal
+   with the generator. It rewrites `TAG` in `install.sh`, both `README.md`
+   URLs, and the baked fallbacks in `src/installer/checksum.blood`, then
+   rebuilds the host-platform binaries and regenerates `checksums.txt`
+   (steps 2-3 below). Add `--repo owner/name` to retarget a fork the same
+   way:
 
    ```sh
-   bun run bump-release --tag vX.Y.Z          # add --repo owner/name for a fork retarget
-   bun run bump-release --check               # verify every literal matches; writes nothing
+   sh tools/bump-release.sh --tag vX.Y.Z          # add --repo owner/name for a fork retarget
+   sh tools/bump-release.sh --check               # verify every literal matches; writes nothing
    ```
 
    Confirm the reader and the version gate agree before moving on:
-   `bash install.sh --print-tag` must print `vX.Y.Z`, and `bun run check-version` must report
-   all release references matching.
+   `sh install.sh --print-tag` must print `vX.Y.Z`, and
+   `sh tools/check-version.sh` must report all release references matching.
+   If you build other platforms elsewhere, rebuild them after the bump too
+   (the baked TAG fallback is compiled in).
 
-2. **Land the code changes** for the release (hook and/or installer). If any landed after
-   the bump, rebuild the published artifacts first: `bun run build`. This bundles the
-   TypeScript hook and installer into `prepare-commit-msg` and `installer.ts`. If
-   `install.sh` changed, re-check `bun run install -- --help` — the examples must show the
-   new tag.
+2. **Land the code changes** for the release (hook and/or installer). If any
+   landed after the bump, rebuild the published binaries first:
+   `sh tools/build.sh` (per platform). If `install.sh` changed, re-check
+   `sh install.sh --help` via the built installer — the examples must show
+   the new tag.
 
-3. **Regenerate the published checksums.** This is mandatory after _any_ edit to
-   `prepare-commit-msg`, `install.sh` or `installer.ts` (a literal-only bump already did
-   this in step 1); a stale hash makes the installer reject the hook for every user.
-   `checksums.txt` covers all three artifacts:
-
-   ```sh
-   bun run checksums
-   ```
-
-4. **Run every gate.** Stop on the first red check — the package.json scripts are the single
-   source of truth for these commands:
+3. **Regenerate the published checksums.** This is mandatory after _any_ edit
+   to `install.sh` or any published binary (a literal-only bump already did
+   this in step 1); a stale hash makes the installer reject the hook for
+   every user. `checksums.txt` covers `install.sh` and every
+   `prepare-commit-msg-<platform>` / `installer-<platform>` binary present in
+   the tree, in deterministic order:
 
    ```sh
-   bun run test
+   sh tools/checksums.sh
    ```
 
-5. **Commit** the hook, installer bundle, docs, and `checksums.txt` together. The commit is what
-   the tag will point at. The `.specify/extensions/pomona/tasks.md` queue is gitignored local
-   dev state — it is regenerated by a scan, never committed.
+4. **Run every gate.** Stop on the first red check:
+
+   ```sh
+   sh tools/test.sh
+   ```
+
+5. **Commit** the hook and installer binaries, `install.sh`, docs, and
+   `checksums.txt` together. The commit is what the tag will point at. The
+   `.specify/extensions/pomona/tasks.md` queue is gitignored local dev state
+   — it is regenerated by a scan, never committed.
 
 6. **Move the tag to that commit and publish it.** For a new tag:
 
@@ -88,36 +104,39 @@ Do not release from a dirty tree or from a branch other than `main`.
    git push origin vX.Y.Z
    ```
 
-   For a re-release of an existing tag (only when you must replace a bad release):
+   For a re-release of an existing tag (only when you must replace a bad
+   release):
 
    ```sh
    git tag -f vX.Y.Z
    git push origin vX.Y.Z --force
    ```
 
-   Force-moving a published tag is disruptive: anyone who already installed from it keeps
-   the old hook. Call it out in the release notes.
+   Force-moving a published tag is disruptive: anyone who already installed
+   from it keeps the old hook. Call it out in the release notes.
 
-7. **Verify the published tag, not the worktree.** `tests/installer.test.ts` serves files
-   from this tree, so passing it proves nothing about what was pushed. Run the network gate:
+7. **Verify the published tag, not the worktree.** `tests/e2e/installer.sh`
+   serves files from this tree, so passing it proves nothing about what was
+   pushed. Run the network gate:
 
    ```sh
-   bun run check-release
+   sh tools/check-release.sh
    ```
 
-   It reads `TAG` through `bash install.sh --print-tag`, fetches `checksums.txt`,
-   `install.sh`, `prepare-commit-msg` and `installer.ts` from that tag, verifies the published
-   hashes for the three checksummed artifacts, and does a throwaway
-   `--dir` install in a scratch repo so the installer's own checksum verification runs against
-   the pushed files. It needs network access and is deliberately outside `bun run test`; a red
-   result means the tag is not safe to announce.
+   It reads `TAG` through `sh install.sh --print-tag`, fetches
+   `checksums.txt`, `install.sh`, and the host-platform binaries from that
+   tag, verifies the published hashes for the checksummed artifacts, and does
+   a throwaway `--dir` install in a scratch repo so the installer's own
+   checksum verification runs against the pushed files. It needs network
+   access and is deliberately outside `sh tools/test.sh`; a red result means
+   the tag is not safe to announce.
 
 ## Checklist
 
 - [ ] `TAG` bumped via `bump-release`; `check-version` and `bump-release --check` green
-- [ ] `bun run build` run after the last TypeScript edit
+- [ ] `sh tools/build.sh` run (per platform) after the last Blood edit
 - [ ] `checksums.txt` regenerated after the last artifact edit
-- [ ] `bun run test` green (all gates)
+- [ ] `sh tools/test.sh` green (all gates)
 - [ ] Commit contains everything above
 - [ ] Tag points at that commit and is pushed
-- [ ] Published tag verified (`bun run check-release` green)
+- [ ] Published tag verified (`sh tools/check-release.sh` green)

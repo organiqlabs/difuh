@@ -1,0 +1,394 @@
+namespace quad.tools.bump_release
+
+// One-command release bump / fork retarget.
+//
+// Rewrites the TAG and repo literals in the release-bearing files
+// (install.sh, README.md, src/installer/checksum.blood), then rebuilds the
+// published binaries and regenerates checksums. The current tag is read
+// through `bash install.sh --print-tag` (the stable reader), never by
+// parsing the assignment, so install.sh stays the single source of truth.
+// Replacements are anchored to assignments, baked fallbacks, and release
+// URLs only: historical version mentions elsewhere are left untouched.
+//
+//   bash tools/bump-release.sh --check
+//   bash tools/bump-release.sh --tag vX.Y.Z [--repo owner/name] [--skip-build]
+
+const USAGE: str = "usage: bump-release [--check] [--tag vX.Y.Z] [--repo owner/name] [--skip-build]\n\n  --check        verify every release literal matches the effective targets; write nothing\n  --tag vX.Y.Z   target tag (required unless --check)\n  --repo o/n     target repo (default: the ORG_REPO in install.sh)\n  --skip-build   rewrite literals only; skip the build + checksums tail"
+
+fn die(message: str, code: u8) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bump-release: $message")
+    code
+}
+
+struct Opts {
+    check: bool,
+    skipBuild: bool,
+    tag: Option<str>,
+    repo: Option<str>,
+}
+
+fn flagValue(name: str, argv: Vec<str>, i: u64, arg: str) -> Result<str, u8> needs { std.sys.Stdio } {
+    if arg.starts_with("$name=") {
+        let inline = arg[name.len() + 1..arg.len()].clone()
+        if !inline.is_empty() {
+            return .Ok(inline.clone())
+        }
+    }
+    if i + 1 >= argv.len() {
+        return .Err(die("$name needs a value", 2))
+    }
+    let next = argv[i + 1].clone()
+    if next.starts_with("--") {
+        return .Err(die("$name needs a value", 2))
+    }
+    .Ok(next.clone())
+}
+
+fn parseArgs(argv: Vec<str>) -> Result<Opts, u8> needs { std.sys.Stdio } {
+    let opts = Opts { check: false, skipBuild: false, tag: .None, repo: .None }
+    loop (i: u64 = 0) {
+        if i >= argv.len() {
+            break
+        }
+        let arg = argv[i].clone()
+        if arg == "--help" || arg == "-h" {
+            std.sys.Stdio.eprintln(USAGE.clone())
+            return .Err(0u8)
+        } else if arg == "--check" {
+            opts.check = true
+            continue(i + 1)
+        } else if arg == "--skip-build" {
+            opts.skipBuild = true
+            continue(i + 1)
+        } else if arg == "--tag" || arg.starts_with("--tag=") {
+            match flagValue("--tag", argv, i, arg) {
+                .Ok(v) => {
+                    opts.tag = .Some(v.clone())
+                    if arg.starts_with("--tag=") {
+                        continue(i + 1)
+                    }
+                    continue(i + 2)
+                }
+                .Err(code) => return .Err(code),
+            }
+        } else if arg == "--repo" || arg.starts_with("--repo=") {
+            match flagValue("--repo", argv, i, arg) {
+                .Ok(v) => {
+                    opts.repo = .Some(v.clone())
+                    if arg.starts_with("--repo=") {
+                        continue(i + 1)
+                    }
+                    continue(i + 2)
+                }
+                .Err(code) => return .Err(code),
+            }
+        } else {
+            return .Err(die("unknown option $arg\n$USAGE", 2))
+        }
+    }
+    .Ok(opts)
+}
+
+fn currentTag(root: str) -> Result<str, u8> needs { std.sys.Host } {
+    let printed = quad.tools.shared.runCapture("bash", ["install.sh", "--print-tag"], root, .None)
+    let tag = quad.stripTrailingNewlines(printed.stdout)
+    if printed.code != .Some(0u64) || !quad.tools.shared.isVersionTag(tag) {
+        return .Err(die("install.sh --print-tag did not return a vX.Y.Z tag", 1))
+    }
+    .Ok(tag.clone())
+}
+
+fn currentRepo(installText: str) -> Result<str, u8> needs { std.sys.Stdio } {
+    match quotedAfter(installText, "ORG_REPO=\"") {
+        .Some(repo) => {
+            if quad.tools.shared.isRepo(repo) {
+                .Ok(repo.clone())
+            } else {
+                .Err(die("install.sh: ORG_REPO assignment not found", 1))
+            }
+        }
+        .None => .Err(die("install.sh: ORG_REPO assignment not found", 1)),
+    }
+}
+
+/// The quoted literal immediately following `anchor`, if any.
+fn quotedAfter(text: str, anchor: str) -> Option<str> {
+    let at = try { text.find(anchor)? } catch {
+        std.NotFound { .. } => return .None,
+    }
+    let rest = text[at + anchor.len()..text.len()].clone()
+    let close = try { rest.find("\"")? } catch {
+        std.NotFound { .. } => return .None,
+    }
+    .Some(rest[0..close].clone())
+}
+
+struct Substitution {
+    anchor: str,
+    replacement: str,
+    label: str,
+}
+
+/// Replace the quoted literal immediately following `anchor`; Err(label) when absent.
+fn replaceQuotedAfter(text: str, sub: Substitution) -> Result<str, str> {
+    let anchor = sub.anchor.clone()
+    let replacement = sub.replacement.clone()
+    let label = sub.label.clone()
+    let at = try { text.find(anchor)? } catch {
+        std.NotFound { .. } => return .Err("$label: pattern not found (release literal moved?)"),
+    }
+    let valueStart = at + anchor.len()
+    let rest = text[valueStart..text.len()].clone()
+    let close = try { rest.find("\"")? } catch {
+        std.NotFound { .. } => return .Err("$label: pattern not found (release literal moved?)"),
+    }
+    let head = text[0..valueStart].clone()
+    let tail = text[valueStart + close..text.len()].clone()
+    .Ok("$head$replacement$tail")
+}
+
+struct AssignmentSubstitution {
+    key: str,
+    value: str,
+    label: str,
+}
+
+/// Replace whole-line `KEY="..."` assignments (install.sh TAG/ORG_REPO).
+fn replaceAssignment(text: str, sub: AssignmentSubstitution) -> Result<str, str> {
+    let anchor = "${sub.key}=\""
+    match replaceQuotedAfter(text, Substitution { anchor: anchor.clone(), replacement: sub.value.clone(), label: sub.label.clone() }) {
+        .Ok(v) => .Ok(v.clone()),
+        .Err(e) => .Err(e.clone()),
+    }
+}
+
+fn isSegmentEnd(b: u8) -> bool {
+    b == '/' || b == ' ' || b == '\t' || b == '"' || b == '\'' || b == '`' || b == '\n' || b == '\r'
+}
+
+/// Rewrite `owner/repo/ref` in raw-content release URLs. When `downloads`
+/// is true only `owner/repo/releases/download/ref` (github.com) matches.
+fn rewriteUrls(text: str, prefix: str, downloads: bool, repo: str, tag: str) -> (str, u64) {
+    let out: str = ""
+    let count = 0u64
+    let pos = 0u64
+    loop {
+        if pos >= text.len() {
+            break
+        }
+        let rest = text[pos..text.len()].clone()
+        let at = try { rest.find(prefix)? } catch {
+            std.NotFound { .. } => {
+                out.push(rest)
+                break
+            }
+        }
+        let urlStart = pos + at
+        out.push(text[pos..urlStart].clone())
+        let tailFrom = urlStart + prefix.len()
+        // Parse owner/repo/ref (or owner/repo/releases/download/ref) segments.
+        let segs: Vec<(u64, u64)> = Vec.new()
+        let segPos = tailFrom
+        let segCount = if downloads { 5 } else { 3 }
+        let parsedOk = parseSegments(text, segPos, segCount, segs)
+        let segWordsOk = match parsedOk.clone() {
+            .Some((_, segList)) => {
+                if downloads {
+                    text[segList[2].0..segList[2].1].clone() == "releases" && text[segList[3].0..segList[3].1].clone() == "download"
+                } else {
+                    true
+                }
+            }
+            .None => false,
+        }
+        match parsedOk {
+            .Some((_, segList)) => {
+                if segWordsOk {
+                    let refSeg = if downloads { segList[4] } else { segList[2] }
+                    out.push(prefix)
+                    if downloads {
+                        out.push("$repo/releases/download/")
+                    } else {
+                        out.push("$repo/")
+                    }
+                    out.push(tag)
+                    pos = refSeg.1
+                    count += 1
+                } else {
+                    out.push(prefix)
+                    pos = tailFrom
+                }
+            }
+            .None => {
+                out.push(prefix)
+                pos = tailFrom
+            }
+        }
+    }
+    (out.clone(), count)
+}
+
+fn parseSegments(text: str, start: u64, count: u64, segsIn: Vec<(u64, u64)>) -> Option<(u64, Vec<(u64, u64)>)> {
+    let segs = segsIn.clone()
+    let owned = std.bytes.of_str(text)
+    let bytes: [u8] = owned.view_of()
+    let pos = start
+    loop (done: u64 = 0) {
+        if done >= count {
+            break .Some((pos, segs.clone()))
+        }
+        let segStart = pos
+        while pos < bytes.len && !isSegmentEnd(bytes[pos]) {
+            pos += 1
+        }
+        if pos == segStart {
+            break .None
+        }
+        segs.push((segStart, pos))
+        if done + 1 < count {
+            if pos >= bytes.len || bytes[pos] != '/' {
+                break .None
+            }
+            pos += 1
+        }
+        continue(done + 1)
+    }
+}
+
+struct ReleaseTarget {
+    tag: str,
+    repo: str,
+}
+
+fn rewrite(file: str, text: str, target: ReleaseTarget) -> Result<str, str> {
+    let tag = target.tag.clone()
+    let repo = target.repo.clone()
+    if file == "install.sh" {
+        let step1 = match replaceAssignment(text, AssignmentSubstitution { key: "TAG", value: tag.clone(), label: file.clone() }) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e.clone()),
+        }
+        return replaceAssignment(step1, AssignmentSubstitution { key: "ORG_REPO", value: repo.clone(), label: file.clone() })
+    }
+    if file == "README.md" {
+        let (rawOut, rawCount) = rewriteUrls(text, "https://raw.githubusercontent.com/", false, repo, tag)
+        if rawCount == 0 {
+            return .Err("$file: pattern not found (release literal moved?)")
+        }
+        let (dlOut, _) = rewriteUrls(rawOut, "https://github.com/", true, repo, tag)
+        return .Ok(dlOut.clone())
+    }
+    if file == "src/installer/checksum.blood" {
+        let step1 = match replaceQuotedAfter(text, Substitution { anchor: "pub const TAG: str = \"", replacement: tag.clone(), label: file.clone() }) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e.clone()),
+        }
+        return replaceQuotedAfter(step1, Substitution { anchor: "pub const ORG_REPO: str = \"", replacement: repo.clone(), label: file.clone() })
+    }
+    .Err("unknown release file $file")
+}
+
+fn run() -> u8 needs { std.sys.Host } {
+    let argv = std.os.args()
+    let opts = match parseArgs(argv) {
+        .Ok(o) => o,
+        .Err(code) => return code,
+    }
+    if !opts.check && opts.tag is .None {
+        return die("--tag is required unless --check\n$USAGE", 2)
+    }
+    if opts.tag is .Some(t) {
+        if !quad.tools.shared.isVersionTag(t) {
+            return die("invalid --tag '$t' (expected vX.Y.Z)", 2)
+        }
+    }
+    if opts.repo is .Some(r) {
+        if !quad.tools.shared.isRepo(r) {
+            return die("invalid --repo '$r' (expected owner/name)", 2)
+        }
+    }
+    let root = match quad.tools.shared.findRoot() {
+        .Some(r) => r,
+        .None => return die("package.blood not found (run from a quad checkout)", 1),
+    }
+    let files: Vec<str> = Vec.new()
+    for f in quad.tools.shared.RELEASE_FILES {
+        files.push(f.clone())
+    }
+    let texts: Vec<(str, str)> = Vec.new()
+    for file in files.clone() {
+        match quad.tools.shared.readTextOrNone("$root/$file") {
+            .Some(t) => texts.push((file.clone(), t.clone())),
+            .None => return die("$file: cannot read (run from a quad checkout)", 1),
+        }
+    }
+    let installText = texts[0].1.clone()
+    let targetTag = match opts.tag.clone() {
+        .Some(t) => t,
+        .None => match currentTag(root) {
+            .Ok(v) => v,
+            .Err(code) => return code,
+        },
+    }
+    let targetRepo = match opts.repo.clone() {
+        .Some(r) => r,
+        .None => match currentRepo(installText) {
+            .Ok(v) => v,
+            .Err(code) => return code,
+        },
+    }
+    let rewritten: Vec<(str, str)> = Vec.new()
+    for (file, text) in texts.clone() {
+        match rewrite(file, text, ReleaseTarget { tag: targetTag.clone(), repo: targetRepo.clone() }) {
+            .Ok(v) => rewritten.push((file.clone(), v.clone())),
+            .Err(message) => return die(message, 1),
+        }
+    }
+    if opts.check {
+        let drifted: Vec<str> = Vec.new()
+        for idx in 0..files.len() {
+            if rewritten[idx].1 != texts[idx].1 {
+                drifted.push(files[idx].clone())
+            }
+        }
+        if !drifted.is_empty() {
+            std.sys.Stdio.eprintln("bump-release: release literals disagree with TAG=$targetTag REPO=$targetRepo in: ${std.text.join(drifted, " ")}")
+            std.sys.Stdio.eprintln("run `bash tools/bump-release.sh --tag <tag>` to rewrite them; see RELEASING.md")
+            return 1
+        }
+        std.sys.Stdio.eprintln("bump-release: all release references match TAG=$targetTag REPO=$targetRepo")
+        return 0
+    }
+    for (file, text) in rewritten.clone() {
+        if !quad.tools.shared.writeText("$root/$file", text) {
+            return die("$file: cannot write", 1)
+        }
+    }
+    std.sys.Stdio.eprintln("bump-release: updated ${std.text.join(files, " ")} to TAG=$targetTag REPO=$targetRepo")
+    if opts.skipBuild {
+        std.sys.Stdio.eprintln("bump-release: --skip-build given; binaries/checksums not regenerated")
+        return 0
+    }
+    let build = quad.tools.shared.runCapture("bash", ["tools/build.sh"], root, .None)
+    if build.code != .Some(0u64) {
+        if !build.stdout.is_empty() {
+            std.sys.Stdio.eprintln(build.stdout)
+        }
+        if !build.stderr.is_empty() {
+            std.sys.Stdio.eprintln(build.stderr)
+        }
+        return die("build failed after rewriting literals; fix and re-run `bash tools/build.sh && bash tools/checksums.sh`", 1)
+    }
+    let sums = quad.tools.shared.runCapture("bash", ["tools/checksums.sh"], root, .None)
+    if sums.code != .Some(0u64) {
+        return die("checksums regeneration failed; re-run `bash tools/checksums.sh`", 1)
+    }
+    std.sys.Stdio.eprintln("bump-release: binaries rebuilt and checksums regenerated")
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run()
+    }
+}

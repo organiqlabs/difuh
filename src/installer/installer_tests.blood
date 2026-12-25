@@ -1,0 +1,246 @@
+namespace quad.installer
+
+fn envOf(pairs: [(str, str)]) -> std.sys.EnvMap fails { std.Malformed } {
+    std.sys.EnvMap.from(pairs.clone())?
+}
+
+test "parseArgs returns options for --dir/--all/--force combinations" {
+    match parseArgs(["--dir", "/tmp/r1", "--dir", "/tmp/r2", "--force"]) {
+        .Options(o) => {
+            assert o.dirs.len() == 2
+            assert o.dirs[0] == "/tmp/r1"
+            assert o.dirs[1] == "/tmp/r2"
+            assert o.force
+            assert !o.global
+            assert o.allRoot == ""
+        }
+        _ => assert false,
+    }
+    match parseArgs(["--all", "/tmp/root", "--uninstall"]) {
+        .Options(o) => {
+            assert o.allRoot == "/tmp/root"
+            assert o.uninstall
+        }
+        _ => assert false,
+    }
+    match parseArgs(["--global"]) {
+        .Options(o) => assert o.global,
+        _ => assert false,
+    }
+    match parseArgs(Vec.new()) {
+        .Options(o) => assert !o.global && o.dirs.is_empty(),
+        _ => assert false,
+    }
+}
+
+test "parseArgs returns actions instead of exiting for --print-tag/--help" {
+    assert parseArgs(["--print-tag"]) is .PrintTag
+    assert parseArgs(["--help"]) is .Help
+    assert parseArgs(["-h"]) is .Help
+    assert parseArgs(["--print-tag", "--bogus"]) is .PrintTag
+}
+
+test "parseArgs returns errors instead of exiting or printing" {
+    match parseArgs(["--bogus"]) {
+        .Error { message } => assert message == "unknown flag '--bogus' (see --help)",
+        _ => assert false,
+    }
+    match parseArgs(["--dir"]) {
+        .Error { message } => assert message == "--dir needs a value",
+        _ => assert false,
+    }
+    match parseArgs(["--dir", "--force"]) {
+        .Error { message } => assert message == "--dir: '--force' looks like a flag, not a path",
+        _ => assert false,
+    }
+    match parseArgs(["--global", "--dir", "/tmp/r"]) {
+        .Error { message } => assert message == "--global cannot be combined with --dir/--all",
+        _ => assert false,
+    }
+    match parseArgs(["--all"]) {
+        .Error { message } => assert message == "--all needs a value",
+        _ => assert false,
+    }
+}
+
+test "prepareDestination policy table" {
+    let ts = "20260101-120000-42"
+    match prepareDestination(DestinationState { exists: false, matchesPublished: false, isQuadHook: false }, false, "global", ts) {
+        .Proceed { backup, note } => {
+            assert !backup
+            assert note is .None
+        }
+        .Refuse { .. } => assert false,
+    }
+    match prepareDestination(DestinationState { exists: true, matchesPublished: true, isQuadHook: true }, false, "global", ts) {
+        .Proceed { backup, note } => {
+            assert !backup
+            assert note == .Some("global: already at $TAG; refreshing anyway\n")
+        }
+        .Refuse { .. } => assert false,
+    }
+    match prepareDestination(DestinationState { exists: true, matchesPublished: false, isQuadHook: true }, false, "/repo", ts) {
+        .Proceed { backup, note } => {
+            assert backup
+            assert note == .Some("/repo: existing quad hook backed up to $HOOK_NAME.bak.$ts; upgrading to $TAG\n")
+        }
+        .Refuse { .. } => assert false,
+    }
+    match prepareDestination(DestinationState { exists: true, matchesPublished: false, isQuadHook: false }, true, "/repo", ts) {
+        .Proceed { backup, note } => {
+            assert backup
+            assert note == .Some("/repo: existing hook backed up to $HOOK_NAME.bak.$ts\n")
+        }
+        .Refuse { .. } => assert false,
+    }
+    match prepareDestination(DestinationState { exists: true, matchesPublished: false, isQuadHook: false }, false, "global", ts) {
+        .Refuse { error } => assert error == "global: $HOOK_NAME checksum differs from the published $TAG hook; refusing to overwrite without --force (--force backs up first)",
+        .Proceed { .. } => assert false,
+    }
+}
+
+test "publishedSum finds the first matching filename field" {
+    let text = "aaa  install.sh\nbbb\tinstaller-linux-x86_64\nccc  prepare-commit-msg-linux-x86_64\nddd  install.sh\n"
+    assert publishedSum(text, "install.sh") == "aaa"
+    assert publishedSum(text, "installer-linux-x86_64") == "bbb"
+    assert publishedSum(text, "missing") == ""
+    assert publishedSum("", "install.sh") == ""
+}
+
+test "rawBase test seams" {
+    let empty = envOf([])?
+    assert rawBase(empty) == "https://raw.githubusercontent.com/$ORG_REPO/$TAG"
+    assert rawBase(envOf([("QUAD_TAG", "v9.9.9")])?) == "https://raw.githubusercontent.com/$ORG_REPO/v9.9.9"
+    assert rawBase(envOf([("QUAD_RAW", "http://127.0.0.1:1")])?) == "http://127.0.0.1:1"
+    assert rawBase(envOf([("QUAD_RAW_URL", "http://a"), ("QUAD_RAW", "http://b")])?) == "http://a"
+}
+
+test "sha256Bytes matches the known vector" {
+    assert sha256Bytes(std.bytes.of_str("abc").view_of()) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert sha256Bytes(std.bytes.of_str("").view_of()) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}
+
+test "local raw base reads and verifies artifacts from disk" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let t = std.r#test.TempDir.with_prefix("quad-localraw-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path()
+        std.sys.Fs.write("$dir/checksums.txt", std.bytes.of_str("deadbeef  hook.bin\n"))?
+        std.sys.Fs.write("$dir/hook.bin", std.bytes.of_str("payload"))?
+        assert isLocalRawBase(dir)
+        assert !isLocalRawBase("https://example.com/x")
+        assert fetchText(dir, "checksums.txt")? == "deadbeef  hook.bin\n"
+        let want = sha256Bytes(std.bytes.of_str("payload").view_of())
+        let bytes = downloadVerified(dir, "hook.bin", want)?
+        assert bytes == std.bytes.of_str("payload")
+        match try { downloadVerified(dir, "hook.bin", "00")? } {
+            .Ok(_) => assert false,
+            .Err(e) => assert e.msg.starts_with("checksum mismatch for hook.bin"),
+        }
+        match try { fetchText(dir, "missing.txt")? } {
+            .Ok(_) => assert false,
+            .Err(e) => assert e.msg.starts_with("could not read"),
+        }
+    }
+}
+
+test "platform artifact names" {
+    assert platformSuffix() is .Some(_)
+    match hookArtifactName() {
+        .Some(name) => assert name.starts_with("prepare-commit-msg-"),
+        .None => assert false,
+    }
+    match installerArtifactName() {
+        .Some(name) => assert name.starts_with("installer-"),
+        .None => assert false,
+    }
+}
+
+test "expandHooksPath expands home and rejects relative paths" {
+    provide { std.sys.Host } {
+        let env = envOf([("HOME", "/home/tester")])?
+        assert expandHooksPath("~/x", env) == .Some("/home/tester/x")
+        assert expandHooksPath("~", env) == .Some("/home/tester")
+        assert expandHooksPath("/abs/path", env) == .Some("/abs/path")
+        assert expandHooksPath("rel/path", env) is .None
+        let noHome = envOf([])?
+        assert expandHooksPath("~/x", noHome) is .None
+    }
+}
+
+test "looksLikeQuadHook recognises managed forms only" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("quad-looks-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let bin = t.join("hook.bin")?
+        std.sys.Fs.write(bin, std.bytes.of_str("junk quad: GEMINI_API_KEY not set; skipping more"))?
+        assert looksLikeQuadHook(bin)
+        let legacy = t.join("hook.js")?
+        std.sys.Fs.write(legacy, std.bytes.of_str("// quad-hook-signature: managed\ncode"))?
+        assert looksLikeQuadHook(legacy)
+        let shellForm = t.join("hook.sh")?
+        std.sys.Fs.write(shellForm, std.bytes.of_str("warn() { printf 'quad: %s\\n' \"$1\" >&2; }\n"))?
+        assert looksLikeQuadHook(shellForm)
+        let foreign = t.join("foreign")?
+        std.sys.Fs.write(foreign, std.bytes.of_str("#!/bin/sh\necho hoosky\n"))?
+        assert !looksLikeQuadHook(foreign)
+        assert !looksLikeQuadHook(t.join("missing")?)
+    }
+}
+
+test "claim and release global hooksPath against a sandboxed git config" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("quad-claim-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = t.path()
+        let base = std.sys.Env.snapshot()
+        let env = try {
+            std.sys.EnvMap.set(move std.sys.EnvMap.set(move std.sys.EnvMap.set(move base, "HOME", home)?, "XDG_CONFIG_HOME", "$home/.config")?, "GIT_CONFIG_GLOBAL", "$home/gitconfig")?
+        } catch {
+            std.Malformed { .. } => return,
+        }
+        let ctx = InstallerCtx { env: env.clone() }
+        let hd = match globalHooksDir(ctx) {
+            .Some(v) => v,
+            .None => return,
+        }
+        assert hd == "$home/.config/git/hooks"
+        assert claimGlobalHooksPath(hd, ctx) == .Claimed
+        assert managedHooksDir(ctx) == hd.clone()
+        assert claimGlobalHooksPath(hd, ctx) == .AlreadySet
+        assert releaseGlobalHooksPath(hd, ctx) == .Released
+
+        // Re-claim, then prove another hook in the dir keeps the path.
+        assert claimGlobalHooksPath(hd, ctx) == .Claimed
+        std.sys.Fs.make_dir_all(hd)?
+        std.sys.Fs.write("$hd/other-hook", std.bytes.of_str("#!/bin/sh\n"))?
+        match releaseGlobalHooksPath(hd, ctx) {
+            .KeptOtherHooks => {}
+            outcome => {
+                std.sys.Stdio.eprintln("expected kept-other-hooks, got $outcome")
+                assert false
+            }
+        }
+        assert managedHooksDir(ctx) == hd.clone()
+    }
+}
+
+test "releaseGlobalHooksPath is not-managed for an unclaimed path" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("quad-unmanaged-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = t.path()
+        let base = std.sys.Env.snapshot()
+        let env = try {
+            std.sys.EnvMap.set(move std.sys.EnvMap.set(move std.sys.EnvMap.set(move base, "HOME", home)?, "XDG_CONFIG_HOME", "$home/.config")?, "GIT_CONFIG_GLOBAL", "$home/gitconfig")?
+        } catch {
+            std.Malformed { .. } => return,
+        }
+        let ctx = InstallerCtx { env: env.clone() }
+        let hd = match globalHooksDir(ctx) {
+            .Some(v) => v,
+            .None => return,
+        }
+        assert releaseGlobalHooksPath(hd, ctx) == .NotManaged
+    }
+}

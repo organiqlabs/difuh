@@ -1,0 +1,84 @@
+namespace quad
+
+fn testEnv(pairs: [(str, str)]) -> std.sys.EnvMap fails { std.Malformed } {
+    std.sys.EnvMap.from(pairs.clone())?
+}
+
+test "validateUint falls back on non-numeric, oversized, and zero-style values" {
+    assert validateUint(.None, 9, 8000) == 8000
+    assert validateUint(.Some(""), 9, 8000) == 8000
+    assert validateUint(.Some("0"), 9, 8000) == 8000
+    assert validateUint(.Some("00"), 9, 8000) == 8000
+    assert validateUint(.Some("abc"), 9, 8000) == 8000
+    assert validateUint(.Some("12a"), 9, 8000) == 8000
+    assert validateUint(.Some(" 42"), 9, 8000) == 8000
+    assert validateUint(.Some("1234567890"), 9, 8000) == 8000
+    assert validateUint(.Some("1234567890123456"), 2, 20) == 20
+    assert validateUint(.Some("42"), 9, 8000) == 42
+    assert validateUint(.Some("007"), 9, 8000) == 7
+    assert validateUint(.Some("99"), 2, 20) == 99
+}
+
+test "deriveDiffCap uses the canonical constants and floor" {
+    assert deriveDiffCap(8000) == 18000
+    assert deriveDiffCap(1000) == 2000
+    assert deriveDiffCap(2666) == 2000
+    assert deriveDiffCap(3000) == 3000
+    assert deriveDiffCap(4000) == 6000
+}
+
+test "resolveKnobs defaults" {
+    let env = testEnv([])?
+    let r = resolveKnobs(env)
+    assert r.knobs.model == DEFAULT_MODEL
+    assert r.knobs.maxInputTokens == 8000
+    assert r.knobs.maxDiffChars == 18000
+    assert r.knobs.timeout == 20
+    assert r.knobs.detail == "minimal"
+    assert r.knobs.detailText == DETAIL_TEXT_MINIMAL
+    assert r.knobs.apiUrl is .None
+    assert r.warnings.is_empty()
+}
+
+test "explicit diff cap may only narrow the derived cap" {
+    let env = testEnv([("GEMINI_MAX_INPUT_TOKENS", "4000"), ("GEMINI_MAX_DIFF_CHARS", "999999")])?
+    assert resolveKnobs(env).knobs.maxDiffChars == 6000
+    let env2 = testEnv([("GEMINI_MAX_INPUT_TOKENS", "4000"), ("GEMINI_MAX_DIFF_CHARS", "5000")])?
+    assert resolveKnobs(env2).knobs.maxDiffChars == 5000
+    let env3 = testEnv([("GEMINI_MAX_DIFF_CHARS", "bogus")])?
+    assert resolveKnobs(env3).knobs.maxDiffChars == 18000
+}
+
+test "invalid model and detail level warn (detail first) and fall back" {
+    let env = testEnv([("GEMINI_MODEL", "bad model!"), ("GEMINI_DETAIL_LEVEL", "loud"), ("GEMINI_TIMEOUT", "100")])?
+    let r = resolveKnobs(env)
+    assert r.knobs.model == DEFAULT_MODEL
+    assert r.knobs.detail == "minimal"
+    assert r.knobs.timeout == 20
+    assert r.warnings.len() == 2
+    assert r.warnings[0] == "GEMINI_DETAIL_LEVEL 'loud' is not one of minimal|standard|detailed; using minimal"
+    assert r.warnings[1] == "GEMINI_MODEL 'bad model!' is not a valid model id; using 'gemini-3.5-flash-lite'"
+}
+
+test "detail levels resolve case-insensitively" {
+    let env = testEnv([("GEMINI_DETAIL_LEVEL", "Standard")])?
+    let r = resolveKnobs(env)
+    assert r.knobs.detail == "standard"
+    assert r.knobs.detailText == DETAIL_TEXT_STANDARD
+    let env2 = testEnv([("GEMINI_DETAIL_LEVEL", "DETAILED")])?
+    assert resolveKnobs(env2).knobs.detailText == DETAIL_TEXT_DETAILED
+}
+
+test "appendKnobs prints every canonical constant as NAME<TAB>value" {
+    let buf: str = ""
+    appendKnobs(mut buf)
+    let lines = buf.split("\n")
+    assert lines[0] == "DEFAULT_MODEL\tgemini-3.5-flash-lite"
+    assert lines[1] == "DEFAULT_MAX_INPUT_TOKENS\t8000"
+    assert lines[2] == "DEFAULT_TIMEOUT\t20"
+    assert lines[3] == "CHARS_PER_TOKEN\t3"
+    assert lines[4] == "PROMPT_OVERHEAD_CHARS\t6000"
+    assert lines[5] == "MIN_DIFF_CHARS\t2000"
+    assert lines[6] == "BODY_WRAP_WIDTH\t82"
+    assert lines[7] == "SUBJECT_WRAP_WIDTH\t60"
+}

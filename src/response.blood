@@ -1,0 +1,109 @@
+namespace quad
+
+/// Transport outcome: ok with the decoded body text, or an error string.
+pub struct TransportResult {
+    pub ok: bool,
+    pub text: str,
+    pub error: str,
+}
+
+/// `tr -d '\000-\010\013-\037\177' | tr '\t' ' '`
+pub fn stripControls(s: str) -> str {
+    let owned = std.bytes.of_str(s)
+    let src: [u8] = owned.view_of()
+    let out = std.bytes.Bytes.new()
+    for b in src {
+        if b == '\t' {
+            out.push_byte(' ')
+        } else if b <= 8 || (b >= 11 && b <= 31) || b == 127 {
+            // drop C0/DEL control byte
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// First 200 bytes with C0/DEL controls removed (matches `head -c 200`).
+pub fn formatErrorText(s: str) -> str {
+    let cleaned = stripControls(s)
+    let owned = std.bytes.of_str(cleaned)
+    let bytes: [u8] = owned.view_of()
+    let n = if bytes.len > 200 { 200 } else { bytes.len }
+    std.text.from_utf8_lossy(bytes[0..n])
+}
+
+fn isFenceInfoByte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '+' || b == '#' || b == '-'
+}
+
+/// `sed -E -e '/^[[:space:]]*[`~]{3,}([A-Za-z0-9_.+#-]+)?[[:space:]]*$/d'` for one line.
+pub fn isFenceLine(line: str) -> bool {
+    let owned = std.bytes.of_str(line)
+    let bytes: [u8] = owned.view_of()
+    let n = bytes.len
+    let i = 0u64
+    while i < n && isBlankChar(bytes[i]) {
+        i += 1
+    }
+    let fences = 0u64
+    while i < n && (bytes[i] == '`' || bytes[i] == '~') {
+        fences += 1
+        i += 1
+    }
+    if fences < 3 {
+        return false
+    }
+    while i < n && isFenceInfoByte(bytes[i]) {
+        i += 1
+    }
+    while i < n && isBlankChar(bytes[i]) {
+        i += 1
+    }
+    i == n
+}
+
+fn dropFenceLines(s: str) -> str {
+    let kept: Vec<str> = Vec.new()
+    for line in linesOf(s) {
+        if !isFenceLine(line) {
+            kept.push(line.clone())
+        }
+    }
+    emitLines(kept)
+}
+
+/// Full response-to-message cleanup before post-processing.
+pub fn cleanResponse(msg: str) -> str {
+    // The reference assigns through `$(...)`, which strips trailing newlines.
+    let stripped = dropLeadingBlankLinesSed(dropFenceLines(stripControls(msg)))
+    stripTrailingNewlines(stripped)
+}
+
+/// Call the API. The key travels in a request header, never in process arguments.
+pub fn callApi(url: str, apiKey: str, body: str, timeoutSecs: u64) -> TransportResult needs { http.Client } {
+    let base = http.ClientRequest.post(url)
+    let req = try {
+        base.with_header("Content-Type", "application/json")?.with_header("x-goog-api-key", apiKey)?
+    } catch {
+        http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => {
+            return TransportResult { ok: false, text: "", error: "invalid request header" }
+        }
+    }
+    let ms = timeoutSecs * 1000
+    let timeout = http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms }
+    let req2 = req.with_text_body(body).with_timeout(timeout).with_max_response_bytes(MAX_RESPONSE_BYTES + 1)
+    let resp = try { http.Client.execute(req2)? } catch {
+        e => {
+            return TransportResult { ok: false, text: "", error: e.describe() }
+        }
+    }
+    if resp.body.len() > MAX_RESPONSE_BYTES {
+        return TransportResult { ok: false, text: "", error: "response larger than 10 MiB" }
+    }
+    TransportResult {
+        ok: true,
+        text: std.text.from_utf8_lossy(resp.body.view_of()),
+        error: "",
+    }
+}

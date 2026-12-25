@@ -1,0 +1,77 @@
+namespace quad
+
+fn fixtureKnobs() -> Knobs {
+    let r = resolveKnobs(std.sys.EnvMap.empty())
+    r.knobs.clone()
+}
+
+fn fixtureCtx() -> DiffContext {
+    DiffContext {
+        diff: "diff-body\n",
+        note: "",
+        stat: " f | 1 +\n",
+        branch: "main",
+        recent: "prev subject",
+    }
+}
+
+test "prompt keeps the reference section order and detail tier" {
+    let prompt = buildPrompt(fixtureKnobs(), fixtureCtx())
+    let expected = "A commit message is permanent technical documentation. Make a well formatted commit with a\n**wrapped, meaningful Subject~60 line & Body~82; follow the required detail level below for structure**\n\nRequired detail level (minimal): Minimal:  Subject line + single paragraph of technical reasoning.\n\nBranch: main\nRecent commit subjects (match their style where sensible):\nprev subject\n\nDiff stat:\n f | 1 +\n\n\nStaged diff:\ndiff-body\n\n\n"
+    assert prompt == expected
+}
+
+@derive(std.Json)
+struct ReqPart {
+    text: Option<str>,
+}
+
+@derive(std.Json)
+struct ReqContent {
+    parts: Option<Vec<ReqPart>>,
+}
+
+@derive(std.Json)
+struct ReqBody {
+    contents: Option<Vec<ReqContent>>,
+}
+
+test "request body is the contents/parts/text shape with the prompt escaped" {
+    let prompt = "line \"one\"\nline two\té"
+    let body = buildRequestBody(prompt)
+    let decoded: ReqBody = try { std.json.decode(body.clone())? } catch {
+        std.json.Bad { .. } => ReqBody { contents: .None },
+    }
+    let varText: str = ""
+    if decoded.contents is .Some(contents) {
+        if contents.len() > 0 {
+            if contents[0].parts is .Some(parts) {
+                if parts.len() > 0 {
+                    varText = parts[0].text.clone() ?? ""
+                }
+            }
+        }
+    }
+    assert varText == prompt.clone()
+}
+
+test "response extraction joins candidate parts and prefers error.message" {
+    let joined = parseResponse("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"he\"},{\"text\":\"llo\"}]}}]}", "transport")
+    assert joined.msg == "hello"
+    assert joined.error == ""
+
+    let err = parseResponse("{\"error\":{\"message\":\"boom\"}}", "transport")
+    assert err.msg == ""
+    assert err.error == "boom"
+
+    let malformed = parseResponse("not json", "transport")
+    assert malformed.msg == ""
+    assert malformed.error == "transport"
+
+    let emptyParts = parseResponse("{\"candidates\":[{\"content\":{\"parts\":[]}}],\"error\":{\"message\":\"nope\"}}", "transport")
+    assert emptyParts.error == "nope"
+}
+
+test "gemini url format" {
+    assert geminiUrl("gemini-3.5-flash-lite") == "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+}

@@ -1,0 +1,77 @@
+namespace quad
+
+fn draftEnv() -> std.sys.EnvMap fails { std.Malformed } {
+    std.sys.EnvMap.from([("GEMINI_API_KEY", "test-key")])?
+}
+
+fn stubCtx() -> DiffContext {
+    DiffContext {
+        diff: "+hello\n",
+        note: "",
+        stat: " f | 1 +\n",
+        branch: "main",
+        recent: "init",
+    }
+}
+
+test "draftFromContext drafts from a caller-supplied diff context" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post(
+            "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            200,
+            "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"feat: stubbed draft\\n\\nbody line\"}]}}]}",
+        )
+        let draft = draftFromContext(draftEnv()?, stubCtx())
+        assert draft is .Some(_)
+        let d = match draft {
+            .Some(v) => v,
+            .None => return,
+        }
+        assert d.subject == "feat: stubbed draft"
+        assert d.rendered.starts_with("feat: stubbed draft")
+    }
+}
+
+test "draftFromContext returns None without an API key" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let draft = draftFromContext(std.sys.EnvMap.empty(), stubCtx())
+        assert draft is .None
+    }
+}
+
+test "draftMessage returns the post-processed draft for a staged change" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post(
+            "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            200,
+            "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"feat: real repo draft\"}]}}]}",
+        )
+        let t = std.r#test.TempDir.with_prefix("quad-draft-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let repo = t.path()
+        let _r1 = runGit(["init", "-q"], repo, .None)
+        let _r2 = runGit(["config", "user.email", "t@t"], repo, .None)
+        let _r3 = runGit(["config", "user.name", "t"], repo, .None)
+        let _r4 = runGit(["commit", "--allow-empty", "-m", "init", "-q"], repo, .None)
+        std.sys.Fs.write("$repo/f.txt", std.bytes.of_str("hello\n"))?
+        let _a = runGit(["add", "--", "f.txt"], repo, .None)
+        let draft = draftMessage(draftEnv()?, repo)
+        assert draft is .Some(_)
+        let d = match draft {
+            .Some(v) => v,
+            .None => return,
+        }
+        assert d.rendered == "feat: real repo draft"
+    }
+}
+
+test "draftMessage returns None without an API key" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let t = std.r#test.TempDir.with_prefix("quad-draft-nokey-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let repo = t.path()
+        let _r1 = runGit(["init", "-q"], repo, .None)
+        let draft = draftMessage(std.sys.EnvMap.empty(), repo)
+        assert draft is .None
+    }
+}

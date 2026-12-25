@@ -1,0 +1,170 @@
+namespace quad
+
+// Deny-list registry reader and matcher.
+//
+// The registry is the single source of truth. `[PATTERNS]` lines are
+// `glob|category`; `[CATEGORIES]` lines are `key|Label`. The generator
+// prefixes each glob with `:(exclude,icase)` for git. The runtime matcher
+// reproduces that semantics: case-insensitive, `*` matches any run of
+// characters including `/`, and the implicit leading `*` makes every
+// pattern match at any depth (root included).
+
+pub struct ExcludeEntry {
+    pub category: str,
+    pub label: str,
+    pub glob: str,
+}
+
+pub struct Sentinel {
+    pub path: str,
+    pub token: str,
+}
+
+pub struct Registry {
+    pub entries: Vec<ExcludeEntry>,
+    pub categories: Map<str, str>,
+    pub sentinels: Vec<Sentinel>,
+}
+
+pub struct RegistryError {
+    pub msg: str,
+}
+
+fn isSectionLine(line: str) -> bool {
+    let owned = std.bytes.of_str(line)
+    let bytes: [u8] = owned.view_of()
+    if bytes.len < 3 {
+        return false
+    }
+    if bytes[0] != '[' || bytes[bytes.len - 1] != ']' {
+        return false
+    }
+    for i in 1..bytes.len - 1 {
+        let b = bytes[i]
+        if b < 'A' || b > 'Z' {
+            return false
+        }
+    }
+    true
+}
+
+/// Parse the registry into ordered, deduplicated entries.
+pub fn parseRegistry(text: str) -> Result<Registry, RegistryError> {
+    let categories: Map<str, str> = Map.new()
+    let entries: Vec<ExcludeEntry> = Vec.new()
+    let sentinels: Vec<Sentinel> = Vec.new()
+    let seen: Set<str> = Set.new()
+    let section: str = ""
+    let lines = text.split("\n")
+    loop (index: u64 = 0) {
+        if index >= lines.len() {
+            break
+        }
+        let line = lines[index].clone().trim().clone()
+        let lineNo = index + 1
+        if line.is_empty() || line.starts_with("#") {
+            continue(index + 1)
+        }
+        if isSectionLine(line) {
+            section = line[1..line.len() - 1].clone()
+            continue(index + 1)
+        }
+        let parts = line.split("|")
+        if parts.len() != 2 {
+            return .Err(RegistryError { msg: "registry: line $lineNo: expected \"a|b\", got \"$line\"" })
+        }
+        let a = parts[0].trim().clone()
+        let b = parts[1].trim().clone()
+        match section.clone() {
+            "CATEGORIES" => {
+                categories.insert(move a.clone(), move b.clone())
+            }
+            "PATTERNS" => {
+                let glob = a.clone()
+                let category = b.clone()
+                if !glob.is_empty() && !seen.contains(glob.clone()) {
+                    if categories.lookup(category.clone()) is .None {
+                        return .Err(RegistryError { msg: "registry: line $lineNo: unknown category \"$category\"" })
+                    }
+                    seen.insert(move glob.clone())
+                    let label = categories.lookup(category.clone()) ?? ""
+                    entries.push(ExcludeEntry { category: category.clone(), label: label.clone(), glob: glob.clone() })
+                }
+            }
+            "SENTINELS" => {
+                sentinels.push(Sentinel { path: a.clone(), token: b.clone() })
+            }
+            _ => {}
+        }
+        continue(index + 1)
+    }
+    .Ok(Registry { entries, categories, sentinels })
+}
+
+/// Convert a registry glob into the git pathspec used by `git diff`.
+pub fn toGitPathspec(glob: str) -> str {
+    ":(exclude,icase)$glob"
+}
+
+fn findFromBytes(haystack: str, needle: str, from: u64) -> Option<u64> {
+    if from >= haystack.len() {
+        return .None
+    }
+    let hay = haystack[from..haystack.len()].clone()
+    let found = try { hay.find(needle)? } catch {
+        std.NotFound { .. } => return .None,
+    }
+    .Some(from + found)
+}
+
+/// Glob match: `*` splits the pattern into literal segments matched in
+/// order, anchored at both ends, case-insensitive.
+pub fn globMatch(glob: str, path: str) -> bool {
+    let g = std.text.lower(glob)
+    let p = std.text.lower(path)
+    let segs = g.split("*")
+    if segs.len() == 1 {
+        return g == p
+    }
+    let pos = 0u64
+    loop (idx: u64 = 0) {
+        if idx >= segs.len() {
+            break true
+        }
+        let seg = segs[idx].clone()
+        let last = idx == segs.len() - 1
+        if seg.is_empty() {
+            continue(idx + 1)
+        }
+        if idx == 0 {
+            if !p.starts_with(seg) {
+                break false
+            }
+            pos = seg.len()
+            continue(idx + 1)
+        }
+        if last {
+            if p.len() < seg.len() || p.len() - seg.len() < pos {
+                break false
+            }
+            break p[p.len() - seg.len()..p.len()].clone() == seg.clone()
+        }
+        match findFromBytes(p, seg, pos) {
+            .Some(at) => {
+                pos = at + seg.len()
+                continue(idx + 1)
+            }
+            .None => break false,
+        }
+    }
+}
+
+/// Return true when a path matches any registry pattern.
+pub fn isExcluded(path: str, entries: Vec<ExcludeEntry>) -> bool {
+    for e in entries {
+        if globMatch(e.glob, path) {
+            return true
+        }
+    }
+    false
+}

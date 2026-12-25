@@ -1,0 +1,40 @@
+namespace quad
+
+test "control characters are stripped and tabs become spaces" {
+    assert stripControls("a\tb") == "a b"
+    assert stripControls("a\u{1}b\u{7f}c\u{b}d") == "abcd"
+    assert stripControls("plain text") == "plain text"
+    assert stripControls("keep\nnewline") == "keep\nnewline"
+}
+
+test "formatErrorText caps at 200 bytes and strips controls" {
+    let long = "x"
+    loop (i: u64 = 0) {
+        if i >= 300 {
+            break
+        }
+        long.push("y")
+        continue(i + 1)
+    }
+    assert formatErrorText(long).len() == 200
+    assert formatErrorText("a\u{2}b") == "ab"
+}
+
+test "fence lines are detected sed-style" {
+    assert isFenceLine("```")
+    assert isFenceLine("```json")
+    assert isFenceLine("  ~~~py  ")
+    assert isFenceLine("``~")
+    assert !isFenceLine("``")
+    assert !isFenceLine("```json extra")
+    assert !isFenceLine("code ```")
+    assert !isFenceLine("")
+}
+
+test "cleanResponse drops fences, controls, and leading blank lines" {
+    assert cleanResponse("```json\nfeat: x\n```\nbody") == "feat: x\nbody"
+    assert cleanResponse("\n\nfeat: y\n") == "feat: y"
+    assert cleanResponse("~~~plain\nonly text\n~~~") == "only text"
+    assert cleanResponse("```\n```") == ""
+    assert cleanResponse("feat: z\u{3} done") == "feat: z done"
+}

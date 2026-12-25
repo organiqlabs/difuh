@@ -1,0 +1,482 @@
+namespace quad.installer
+
+// quad installer — fetches the published prepare-commit-msg hook binary from
+// the release tag and installs it. Default: global hooks dir. --dir/--all
+// target specific repos. install.sh owns the release tag and exports
+// QUAD_TAG before exec'ing this binary; TAG/ORG_REPO in checksum.blood are
+// the baked fallbacks for a standalone run.
+
+pub struct Options {
+    pub dirs: Vec<str>,
+    pub allRoot: str,
+    pub global: bool,
+    pub uninstall: bool,
+    pub force: bool,
+}
+
+pub enum ParseResult {
+    Options(Options),
+    PrintTag,
+    Help,
+    Error { message: str },
+}
+
+fn usageText() -> str {
+    let out: str = "quad installer — installs the prepare-commit-msg hook (release $TAG)\n"
+    out.push("\nusage: install.sh [options]\n")
+    out.push("\n  --global         install into the global git hooks directory (default); sets\n")
+    out.push("                   core.hooksPath globally to $${XDG_CONFIG_HOME:-~/.config}/git/hooks if unset\n")
+    out.push("  --dir PATH       install into the repo at PATH (repeatable)\n")
+    out.push("  --all ROOT       discover repos under ROOT and install into each\n")
+    out.push("  --uninstall      remove quad (only if the installed hook matches the published checksum)\n")
+    out.push("  --force          overwrite an unmanaged hook, or uninstall without the checksum match\n")
+    out.push("  --print-tag      print the release tag and exit\n")
+    out.push("  --help           this text\n")
+    out.push("\nWARNING: a global core.hooksPath makes Git ignore every repo's .git/hooks directory, so\n")
+    out.push("pre-existing local hooks stop running. Prefer --dir/--all for a narrower install.\n")
+    out.push("Note: when core.hooksPath is set anywhere (global or local), --dir/--all install into the\n")
+    out.push("hooks directory git resolves for those repos (possibly a shared global dir), not .git/hooks.\n")
+    out.push("\nExamples:\n")
+    out.push("  curl -fsSL https://raw.githubusercontent.com/$ORG_REPO/$TAG/install.sh | bash\n")
+    out.push("  curl -fsSL https://raw.githubusercontent.com/$ORG_REPO/$TAG/install.sh | bash -s -- --global\n")
+    out.push("  curl -fsSL https://raw.githubusercontent.com/$ORG_REPO/$TAG/install.sh | bash -s -- --dir ~/src/myrepo\n")
+    out.push("  curl -fsSL https://raw.githubusercontent.com/$ORG_REPO/$TAG/install.sh | bash -s -- --all ~/src\n")
+    out.push("  curl -fsSL https://raw.githubusercontent.com/$ORG_REPO/$TAG/install.sh | bash -s -- --uninstall\n")
+    out
+}
+
+/// Validate the argv token after a value flag; shared by --dir and --all.
+fn nextValue(flag: str, argv: Vec<str>, i: u64) -> Result<str, str> {
+    if i + 1 >= argv.len() {
+        return .Err("$flag needs a value")
+    }
+    let value = argv[i + 1].clone()
+    if value.starts_with("-") {
+        return .Err("$flag: '$value' looks like a flag, not a path")
+    }
+    .Ok(value.clone())
+}
+
+/// Pure argument parsing: no process IO, no exiting. The entry point (`run`)
+/// renders the action and owns every write/exit. `--print-tag`/`--help`
+/// return immediately, matching the previous inline-exit behavior.
+pub fn parseArgs(argv: Vec<str>) -> ParseResult {
+    let dirs: Vec<str> = Vec.new()
+    let allRoot: str = ""
+    let globalFlag = false
+    let uninstall = false
+    let force = false
+    loop (i: u64 = 0) {
+        if i >= argv.len() {
+            break
+        }
+        let arg = argv[i].clone()
+        match arg {
+            "--dir" => {
+                match nextValue("--dir", argv, i) {
+                    .Err(message) => return .Error { message: message.clone() },
+                    .Ok(value) => {
+                        dirs.push(value.clone())
+                        continue(i + 2)
+                    }
+                }
+            }
+            "--all" => {
+                match nextValue("--all", argv, i) {
+                    .Err(message) => return .Error { message: message.clone() },
+                    .Ok(value) => {
+                        allRoot = value.clone()
+                        continue(i + 2)
+                    }
+                }
+            }
+            "--global" => {
+                globalFlag = true
+                continue(i + 1)
+            }
+            "--uninstall" => {
+                uninstall = true
+                continue(i + 1)
+            }
+            "--force" => {
+                force = true
+                continue(i + 1)
+            }
+            "--print-tag" => return .PrintTag,
+            "--help" => return .Help,
+            "-h" => return .Help,
+            _ => return .Error { message: "unknown flag '$arg' (see --help)" },
+        }
+    }
+    if globalFlag && (!dirs.is_empty() || !allRoot.is_empty()) {
+        return .Error { message: "--global cannot be combined with --dir/--all" }
+    }
+    .Options(Options {
+        dirs: dirs.clone(),
+        allRoot: allRoot.clone(),
+        global: globalFlag,
+        uninstall,
+        force,
+    })
+}
+
+fn sortDedup(values: Vec<str>) -> Vec<str> {
+    let sorted = values.clone()
+    sorted.sort()
+    let out: Vec<str> = Vec.new()
+    for v in sorted {
+        if out.is_empty() || out[out.len() - 1] != v {
+            out.push(v.clone())
+        }
+    }
+    out
+}
+
+/// Default --all discovery walk: every directory holding a .git entry.
+fn walkRepos(dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        std.sys.IoError { .. } => return,
+    }
+    for e in entries.clone() {
+        if e.name == ".git" {
+            out.push(dir.clone())
+        } else if e.kind is .Dir {
+            walkRepos("$dir/${e.name}", mut out)
+        }
+    }
+}
+
+pub fn discoverRepos(opts: Options, ctx: InstallerCtx) -> Vec<str> needs { std.sys.Process, std.sys.Fs } {
+    if !opts.dirs.is_empty() {
+        return sortDedup(opts.dirs)
+    }
+    let roots: Vec<str> = Vec.new()
+    let top = ctxGit(ctx, ["-C", opts.allRoot.clone(), "rev-parse", "--show-toplevel"]).stdout
+    if !top.is_empty() {
+        roots.push(top.clone())
+    }
+    walkRepos(opts.allRoot, mut roots)
+    let sorted = sortDedup(roots)
+    let out: Vec<str> = Vec.new()
+    for d in sorted.clone() {
+        if d.is_empty() {
+            continue
+        }
+        let hooks = ctxGit(ctx, ["-C", d.clone(), "rev-parse", "--git-path", "hooks"]).stdout
+        if !hooks.is_empty() {
+            out.push(d.clone())
+        }
+    }
+    out
+}
+
+/// Snapshot of the destination hook used by the pure overwrite decision.
+@derive(Copy)
+pub struct DestinationState {
+    pub exists: bool,
+    pub matchesPublished: bool,
+    pub isQuadHook: bool,
+}
+
+/// Pure overwrite policy: decide whether to proceed, back up the existing
+/// hook, and which message to print. File I/O stays in `installOne`.
+pub enum DestinationPlan {
+    Proceed { backup: bool, note: Option<str> },
+    Refuse { error: str },
+}
+
+pub fn prepareDestination(state: DestinationState, force: bool, label: str, ts: str) -> DestinationPlan {
+    if !state.exists {
+        return .Proceed { backup: false, note: .None }
+    }
+    if state.matchesPublished && !force {
+        return .Proceed { backup: false, note: .Some("$label: already at $TAG; refreshing anyway\n") }
+    }
+    if state.isQuadHook {
+        return .Proceed { backup: true, note: .Some("$label: existing quad hook backed up to $HOOK_NAME.bak.$ts; upgrading to $TAG\n") }
+    }
+    if force {
+        return .Proceed { backup: true, note: .Some("$label: existing hook backed up to $HOOK_NAME.bak.$ts\n") }
+    }
+    .Refuse { error: "$label: $HOOK_NAME checksum differs from the published $TAG hook; refusing to overwrite without --force (--force backs up first)" }
+}
+
+fn beforeTs() -> str needs { std.sys.Clock, std.sys.Process } {
+    let wall = std.sys.Clock.wall()
+    let local = try { std.time.local(wall)? } catch {
+        std.sys.IoError { .. } => std.time.utc(wall),
+    }
+    let stamp = std.time.format_civil(local, "%Y%m%d%H%M%S")
+    "$stamp-${std.sys.Process.pid()}"
+}
+
+fn printOut(s: str) needs { std.sys.Stdio } {
+    let _written = try { std.sys.Stdio.write_out(s)?; true } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+fn fsExists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+@derive(std.Eq, Copy)
+pub enum DestKind {
+    GlobalKind,
+    RepoKind,
+}
+
+fn installOne(kind: DestKind, target: str, hookSum: str, force: bool, downloaded: Option<Vec<u8>>, ctx: InstallerCtx) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
+    let hd = match kind {
+        .GlobalKind => target.clone(),
+        .RepoKind => match repoHooksDir(target, ctx) {
+            .Some(v) => v,
+            .None => {
+                errOut("$target: not a git repository; skipping")
+                return false
+            }
+        },
+    }
+    let label = match kind {
+        .GlobalKind => "global",
+        .RepoKind => target.clone(),
+    }
+    let dest = "$hd/$HOOK_NAME"
+    let ts = beforeTs()
+    let exists = fsExists(dest)
+    let matches = exists && (sha256File(dest) == .Some(hookSum.clone()))
+    let isQuad = exists && looksLikeQuadHook(dest)
+    let plan = prepareDestination(
+        DestinationState { exists, matchesPublished: matches, isQuadHook: isQuad },
+        force,
+        label,
+        ts,
+    )
+    let backup = match plan {
+        .Refuse { error } => {
+            errOut(error)
+            return false
+        }
+        .Proceed { backup, note } => {
+            if backup {
+                let copied = try { std.sys.Fs.copy_file(dest, "$dest.bak.$ts")?; true } catch {
+                    std.sys.IoError { .. } => false,
+                }
+                if !copied {
+                    errOut("$label: could not copy hook to $dest")
+                    return false
+                }
+            }
+            if note is .Some(n) {
+                printOut(n)
+            }
+            backup
+        }
+    }
+    let _ = backup
+    let made = try { std.sys.Fs.make_dir_all(hd)?; true } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !made {
+        errOut("$label: cannot create hooks dir $hd")
+        return false
+    }
+    let bytes = match downloaded.clone() {
+        .Some(b) => b,
+        .None => {
+            errOut("$label: could not copy hook to $dest")
+            return false
+        }
+    }
+    let fd = try {
+        std.sys.Fs.open_mode_os(std.path.OsPath.from_str(dest), std.sys.OpenHow.Truncate, 493)?
+    } catch {
+        std.sys.IoError { .. } => {
+            errOut("$label: could not copy hook to $dest")
+            return false
+        }
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let chmodded = try { std.os.fchmod(fd.borrow().raw_fd(), 493)?; true } catch {
+        std.os.Errno { .. } => false,
+    }
+    let writeOk = try { std.sys.Fs.write_all(fd, bytes.view_of())?; true } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let writtenOk = chmodded && writeOk
+    if !writtenOk {
+        errOut("$label: could not copy hook to $dest")
+        return false
+    }
+    printOut("$label: quad installed (hook: $dest)\n")
+    if kind is .GlobalKind {
+        return claimGlobalHooksPath(hd, ctx) != .Failed
+    }
+    true
+}
+
+fn uninstallOne(kind: DestKind, target: str, hookSum: str, force: bool, ctx: InstallerCtx) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    let hd = match kind {
+        .GlobalKind => target.clone(),
+        .RepoKind => match repoHooksDir(target, ctx) {
+            .Some(v) => v,
+            .None => {
+                errOut("$target: not a git repository; skipping")
+                return false
+            }
+        },
+    }
+    let label = match kind {
+        .GlobalKind => "global",
+        .RepoKind => target.clone(),
+    }
+    let dest = "$hd/$HOOK_NAME"
+    let ts = beforeTs()
+
+    if !fsExists(dest) {
+        if kind is .GlobalKind && managedHooksDir(ctx) == hd {
+            let _released = releaseGlobalHooksPath(hd, ctx)
+            printOut("$label: no hook file at $dest; removing the global hooksPath quad set\n")
+        } else {
+            printOut("$label: no hook installed; nothing to do\n")
+        }
+        return true
+    }
+    if hookSum.is_empty() {
+        errOut("$label: could not fetch checksums.txt; refusing to uninstall without --force")
+        return false
+    }
+    if sha256File(dest) != .Some(hookSum.clone()) && !force {
+        errOut("$label: $HOOK_NAME checksum differs from the published $TAG hook; refusing to uninstall without --force (--force moves the hook aside)")
+        return false
+    }
+    let moved = try { std.sys.Fs.rename(dest, "$dest.uninstalled.$ts")?; true } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !moved {
+        errOut("$label: could not move $dest aside; hook left in place")
+        return false
+    }
+    printOut("$label: uninstalled (moved to $HOOK_NAME.uninstalled.$ts)\n")
+    if kind is .GlobalKind {
+        return releaseGlobalHooksPath(hd, ctx) != .Failed
+    }
+    true
+}
+
+/// Orchestration: parses, renders the parse action, then runs the
+/// install/uninstall flow. Returns the exit code; only `main` exits.
+pub fn run(argv: Vec<str>, env: std.sys.EnvMap) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc, http.Client } {
+    let opts = match parseArgs(argv) {
+        .PrintTag => {
+            printOut("$TAG\n")
+            return 0
+        }
+        .Help => {
+            printOut(usageText())
+            return 0
+        }
+        .Error { message } => {
+            errOut(message)
+            return 2
+        }
+        .Options(o) => o,
+    }
+    let ctx = InstallerCtx { env: env.clone() }
+
+    if !ctxGit(ctx, ["--version"]).ok {
+        errOut("'git' not found; install it and retry")
+        return 1
+    }
+
+    let artifact = match hookArtifactName() {
+        .Some(name) => name,
+        .None => {
+            errOut("unsupported platform; quad publishes linux-x86_64, linux-arm64 and macos-arm64 binaries — build from source with Blood (see README)")
+            return 1
+        }
+    }
+
+    let raw = rawBase(env)
+    let sumsText = match try { fetchText(raw, "checksums.txt")? } {
+        .Ok(t) => t.clone(),
+        .Err(_) => {
+            // An unreachable checksums endpoint leaves hookSum empty, below.
+            "" 
+        }
+    }
+    let hookSum = publishedSum(sumsText, artifact)
+
+    let downloaded: Option<Vec<u8>> = .None
+    if !opts.uninstall {
+        if hookSum.is_empty() {
+            errOut("could not fetch checksums.txt from the tag; refusing to install unverified code")
+            return 1
+        }
+        downloaded = .Some(try { downloadVerified(raw, artifact, hookSum)? } catch {
+            DownloadError { msg } => {
+                errOut(msg.clone())
+                return 1
+            }
+        })
+    }
+
+    let rc = 0u8
+    if opts.global || (opts.dirs.is_empty() && opts.allRoot.is_empty()) {
+        let gh = match globalHooksDir(ctx) {
+            .Some(v) => v,
+            .None => return 1,
+        }
+        let ok = if opts.uninstall {
+            uninstallOne(.GlobalKind, gh, hookSum, opts.force, ctx)
+        } else {
+            installOne(.GlobalKind, gh, hookSum, opts.force, downloaded, ctx)
+        }
+        if !ok {
+            rc = 1
+        }
+    } else {
+        let found = false
+        for repo in discoverRepos(opts, ctx) {
+            if repo.is_empty() {
+                continue
+            }
+            found = true
+            let ok = if opts.uninstall {
+                uninstallOne(.RepoKind, repo, hookSum, opts.force, ctx)
+            } else {
+                installOne(.RepoKind, repo, hookSum, opts.force, downloaded, ctx)
+            }
+            if !ok {
+                rc = 1
+            }
+        }
+        if !found {
+            if opts.allRoot.is_empty() {
+                errOut("no git repositories found")
+            } else {
+                errOut("no git repositories found under '${opts.allRoot}'")
+            }
+            rc = 1
+        }
+    }
+
+    if !opts.uninstall && rc == 0 {
+        printOut("\nNext: export GEMINI_API_KEY=... and run `git commit` — the editor opens with an AI draft.\nInstalled globally by default, the hook runs in every git repository. NOTE: this shadows\nevery repo-local .git/hooks directory; use --dir PATH or --all ROOT to avoid that.\n--uninstall restores per-repo hooks when quad set the path and no other hooks share it.\nThe hook never blocks a commit; without a key it is inert. SKIP_AI_COMMIT=1 bypasses.\n")
+    }
+    rc
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let snapshot = std.sys.Env.snapshot()
+        let permissive = std.sys.EnvMap.get(snapshot, "QUAD_RAW_URL") is .Some(_) ||
+            std.sys.EnvMap.get(snapshot, "QUAD_RAW") is .Some(_)
+        let cfg = http.ClientFetchConfig { allow_http: permissive, allow_private_ips: permissive }
+        provide { http.ClientFetch(cfg), http.DnsLookup, std.os.Libc } {
+            run(std.os.args(), snapshot)
+        }
+    }
+}

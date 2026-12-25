@@ -1,0 +1,50 @@
+namespace quad
+
+/// Outcome of a git subprocess: ok (exit 0), the exit code when the child
+/// exited nonzero, or None status on spawn failure / death by signal.
+/// `stdout` is empty unless ok.
+pub struct GitRun {
+    pub ok: bool,
+    pub status: Option<u64>,
+    pub stdout: str,
+}
+
+fn buildCommand(args: Vec<str>, cwd: str, env: Option<Vec<str>>) -> std.sys.Command {
+    let cmd: std.sys.Command = std.sys.command("git")
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    if !cwd.is_empty() {
+        std.sys.in_dir(mut cmd, cwd)
+    }
+    if env is .Some(entries) {
+        cmd.env = .Some(entries.clone())
+    }
+    cmd
+}
+
+/// Run `git` and return stdout with trailing newlines stripped (the shell
+/// `$(...)` convention). `env`, when Some, replaces the child environment
+/// outright; None inherits this process's environment.
+pub fn runGit(args: Vec<str>, cwd: str, env: Option<Vec<str>>) -> GitRun needs { std.sys.Process } {
+    let r = try { std.sys.Process.run_status(buildCommand(args, cwd, env))? } catch {
+        std.sys.IoError { .. } => return GitRun { ok: false, status: .None, stdout: "" }
+    }
+    match r.status {
+        .Code { code: 0 } => GitRun { ok: true, status: .Some(0), stdout: stripTrailingNewlines(r.stdout) },
+        .Code { code } => GitRun { ok: false, status: .Some(code.to_u64()), stdout: "" },
+        _ => GitRun { ok: false, status: .None, stdout: "" },
+    }
+}
+
+/// Byte-exact variant of `runGit` for output that must not be decoded (diff stat).
+/// Capture is bounded at 256 MiB so a pathological `git` cannot grow memory without limit.
+pub fn runGitBytes(args: Vec<str>, cwd: str) -> (bool, Vec<u8>) needs { std.sys.Process } {
+    let r = try { std.sys.run_bytes(buildCommand(args, cwd, .None), 268435456)? } catch {
+        std.sys.IoError { .. } => return (false, Vec.new())
+    }
+    match r.status {
+        .Code { code: 0 } => (true, r.stdout),
+        _ => (false, Vec.new()),
+    }
+}

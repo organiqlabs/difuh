@@ -1,0 +1,126 @@
+namespace quad
+
+// Renderers and block splicers shared by the generated-documentation tools.
+
+pub const DENY_BEGIN: str = "<!-- BEGIN GENERATED DENY-LIST -->"
+pub const DENY_END: str = "<!-- END GENERATED DENY-LIST -->"
+pub const KNOBS_BEGIN: str = "<!-- BEGIN GENERATED KNOBS -->"
+pub const KNOBS_END: str = "<!-- END GENERATED KNOBS -->"
+
+pub struct DenyGroup {
+    pub category: str,
+    pub label: str,
+    pub globs: Vec<str>,
+}
+
+/// Group entries by category label, preserving registry order within each group.
+pub fn renderDenyList(entries: Vec<ExcludeEntry>, indent: str) -> str {
+    let groups: Vec<DenyGroup> = Vec.new()
+    for entry in entries {
+        let key = if entry.label.is_empty() { entry.category.clone() } else { entry.label.clone() }
+        let at = findGroup(groups, entry.category)
+        match at {
+            .Some(i) => {
+                let existing = groups[i].clone()
+                existing.globs.push("`${entry.glob}`")
+                let _old = try { std.Vec.replace(mut groups, i, move existing)? } catch {
+                    std.NotFound { .. } => DenyGroup { category: "", label: "", globs: Vec.new() },
+                }
+            }
+            .None => {
+                let globs: Vec<str> = ["`${entry.glob}`"]
+                groups.push(DenyGroup { category: entry.category.clone(), label: key.clone(), globs })
+            }
+        }
+    }
+    let rendered: Vec<str> = Vec.new()
+    for g in groups {
+        rendered.push("$indent- ${g.label}: ${std.text.join(g.globs, ", ")}.")
+    }
+    std.text.join(rendered, "\n")
+}
+
+fn findGroup(groups: Vec<DenyGroup>, category: str) -> Option<u64> {
+    loop (i: u64 = 0) {
+        if i >= groups.len() {
+            break .None
+        }
+        if groups[i].category == category {
+            break .Some(i)
+        }
+        continue(i + 1)
+    }
+}
+
+fn findByte(text: str, needle: str, from: u64) -> Option<u64> {
+    if from > text.len() {
+        return .None
+    }
+    if from == text.len() {
+        return if needle.is_empty() { .Some(from) } else { .None }
+    }
+    let hay = text[from..text.len()].clone()
+    let found = try { hay.find(needle)? } catch {
+        std.NotFound { .. } => return .None,
+    }
+    .Some(from + found)
+}
+
+/// A begin/end marker pair delimiting a generated block.
+pub struct BlockMarkers {
+    pub begin: str,
+    pub end: str,
+}
+
+/// Replace the body between two markers with `body`, keeping the markers
+/// from the document. Used for documentation blocks whose payload is body-only.
+pub fn replaceBlock(text: str, markers: BlockMarkers, body: str) -> Result<str, str> {
+    let begin = markers.begin.clone()
+    let end = markers.end.clone()
+    let start = match findByte(text, begin, 0) {
+        .Some(v) => v,
+        .None => return .Err("generated block not found: $begin"),
+    }
+    let stop = match findByte(text, end, start + begin.len()) {
+        .Some(v) => v,
+        .None => return .Err("generated block not found: $begin"),
+    }
+    let lineStart = lastNewlineFrom(text, stop)
+    let endIndent = text[lineStart..stop].clone()
+    let head = text[0..start + begin.len()].clone()
+    let tail = text[stop..text.len()].clone()
+    .Ok("$head\n\n$body\n\n$endIndent$tail")
+}
+
+fn lastNewlineFrom(text: str, upto: u64) -> u64 {
+    let owned = std.bytes.of_str(text)
+    let bytes: [u8] = owned.view_of()
+    loop (i: u64 = upto) {
+        if i == 0 {
+            break 0
+        }
+        if bytes[i - 1] == '\n' {
+            break i
+        }
+        continue(i - 1)
+    }
+}
+
+/// Replace a whole marked region with `payload`, which carries its own
+/// markers. Used for generated Blood where markers are part of the emitted code.
+pub fn replaceMarkedBlock(text: str, markers: BlockMarkers, payload: str) -> Result<str, str> {
+    let begin = markers.begin.clone()
+    let end = markers.end.clone()
+    let start = match findByte(text, begin, 0) {
+        .Some(v) => v,
+        .None => return .Err("generated block not found: $begin"),
+    }
+    let stop = match findByte(text, end, start + begin.len()) {
+        .Some(v) => v,
+        .None => return .Err("generated block not found: $begin"),
+    }
+    let head = text[0..start].clone()
+    let tailStart = stop + end.len()
+    let tail = if tailStart >= text.len() { "" } else { text[tailStart..text.len()].clone() }
+    .Ok("$head$payload$tail")
+}

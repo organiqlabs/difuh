@@ -1,10 +1,11 @@
-#!/usr/bin/env bash
-# quad installer bootstrap — resolves the release tag, hands off to the Bun installer.
-# The tag is the single source of truth and --print-tag works without Bun, because the
-# version checker and its suite consume that stable reader.
+#!/bin/sh
+# quad installer bootstrap — resolves the release tag, verifies and hands off
+# to the native installer binary for this platform.
+# The tag is the single source of truth and --print-tag works without any
+# dependency, because the version checker and its suite consume that reader.
 set -u
 
-TAG="v1.0.2"
+TAG="v2.0.0"
 ORG_REPO="organiqlabs/quad"
 RAW="https://raw.githubusercontent.com/${ORG_REPO}/${TAG}"
 
@@ -17,33 +18,71 @@ for arg in "$@"; do
   esac
 done
 
-if ! command -v bun >/dev/null 2>&1; then
-  err "bun not found; install Bun (https://bun.com) and retry"
-  exit 1
-fi
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) SUFFIX=linux-x86_64 ;;
+  Linux-aarch64|Linux-arm64) SUFFIX=linux-arm64 ;;
+  Darwin-arm64) SUFFIX=macos-arm64 ;;
+  *) err "unsupported platform $(uname -s)-$(uname -m); quad publishes linux-x86_64, linux-arm64 and macos-arm64 binaries"; exit 1 ;;
+esac
 
-SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+SELF_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 QUAD_TAG="$TAG"; export QUAD_TAG
+
+# A checkout install reads checksums.txt and the binaries from this tree (a
+# local-directory raw base) instead of the published tag, which may not exist
+# yet. An explicit QUAD_RAW_URL/QUAD_RAW override still wins, so decide
+# before QUAD_RAW gets its GitHub default below.
+if [ -f "$SELF_DIR/src/installer/main.blood" ] && [ -z "${QUAD_RAW_URL:-}" ] && [ -z "${QUAD_RAW:-}" ]; then
+  QUAD_RAW_URL="$SELF_DIR"
+  export QUAD_RAW_URL
+fi
 QUAD_RAW="${QUAD_RAW_URL:-$RAW}"; export QUAD_RAW
 
-# From a checkout, use the local sources. When piped, download the bundled installer
-# from the same tag and verify it against the published checksums first.
-if [ -f "$SELF_DIR/src/installer/main.ts" ]; then
-  exec bun "$SELF_DIR/src/installer/main.ts" "$@"
+# Test seam only (install.sh and the installer consume QUAD_RAW_URL/QUAD_RAW):
+# it picks the server that supplies checksums.txt and the installer binary
+# they verify. Never set it in production.
+case "$QUAD_RAW" in
+  https://*) CURL_PROTO='=https' ;;
+  *) CURL_PROTO='=https,http' ;;
+esac
+
+TMPD=""
+cleanup_tmp() { [ -n "$TMPD" ] && rm -rf "$TMPD"; }
+trap cleanup_tmp EXIT
+
+# From a checkout, use the local installer binary when present; otherwise
+# build it with Blood into a temp dir (this checkout path needs the Blood
+# toolchain, unlike the piped install below).
+if [ -f "$SELF_DIR/src/installer/main.blood" ]; then
+  if [ -x "$SELF_DIR/installer-$SUFFIX" ]; then
+    exec "$SELF_DIR/installer-$SUFFIX" "$@"
+  fi
+  if ! command -v blood >/dev/null 2>&1; then
+    err "blood not found and no prebuilt installer-$SUFFIX in this checkout; install Blood (see README) or run bash tools/build.sh"
+    exit 1
+  fi
+  TMPD="$(mktemp -d)" || { err 'mktemp -d failed'; exit 1; }
+  (CDPATH= cd -- "$SELF_DIR" && blood build quad.installer.main -o "$TMPD/installer-$SUFFIX") \
+    || { err "blood build of the installer failed"; exit 1; }
+  "$TMPD/installer-$SUFFIX" "$@"
+  exit $?
 fi
 
+# Piped download: fetch checksums.txt and the platform installer binary from
+# the same tag, verify the binary against the published checksum, then run it.
 TMPD="$(mktemp -d)" || { err 'mktemp -d failed'; exit 1; }
-trap 'rm -rf "$TMPD"' EXIT
-curl -fsSL --proto '=https' --tlsv1.2 -o "$TMPD/checksums.txt" "$QUAD_RAW/checksums.txt" \
+curl -fsSL --proto "$CURL_PROTO" --tlsv1.2 -o "$TMPD/checksums.txt" "$QUAD_RAW/checksums.txt" \
   || { err "could not fetch checksums.txt from the tag"; exit 1; }
-curl -fsSL --proto '=https' --tlsv1.2 -o "$TMPD/installer.ts" "$QUAD_RAW/installer.ts" \
-  || { err "download of $QUAD_RAW/installer.ts failed"; exit 1; }
-want="$(awk '$2 == "installer.ts" { print $1; exit }' "$TMPD/checksums.txt")"
-[ -n "$want" ] || { err 'could not find installer.ts in checksums.txt; refusing to run unverified code'; exit 1; }
+curl -fsSL --proto "$CURL_PROTO" --tlsv1.2 -o "$TMPD/installer-$SUFFIX" "$QUAD_RAW/installer-$SUFFIX" \
+  || { err "download of $QUAD_RAW/installer-$SUFFIX failed"; exit 1; }
+want="$(awk -v f="installer-$SUFFIX" '$2 == f { print $1; exit }' "$TMPD/checksums.txt")"
+[ -n "$want" ] || { err "could not find installer-$SUFFIX in checksums.txt; refusing to run unverified code"; exit 1; }
 if command -v sha256sum >/dev/null 2>&1; then
-  have="$(sha256sum "$TMPD/installer.ts" | awk '{ print $1 }')"
+  have="$(sha256sum "$TMPD/installer-$SUFFIX" | awk '{ print $1 }')"
 else
-  have="$(shasum -a 256 "$TMPD/installer.ts" | awk '{ print $1 }')"
+  have="$(shasum -a 256 "$TMPD/installer-$SUFFIX" | awk '{ print $1 }')"
 fi
-[ "$want" = "$have" ] || { err "checksum mismatch for installer.ts (want $want, got $have); refusing to run"; exit 1; }
-exec bun "$TMPD/installer.ts" "$@"
+[ "$want" = "$have" ] || { err "checksum mismatch for installer-$SUFFIX (want $want, got $have); refusing to run"; exit 1; }
+chmod 0755 "$TMPD/installer-$SUFFIX" || { err "could not chmod installer-$SUFFIX"; exit 1; }
+"$TMPD/installer-$SUFFIX" "$@"
+exit $?

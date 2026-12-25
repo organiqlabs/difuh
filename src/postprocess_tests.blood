@@ -1,0 +1,56 @@
+namespace quad
+
+test "linesOf and emitLines round-trip sed-style lines" {
+    assert linesOf("a\nb\n").len() == 2
+    assert linesOf("a\nb").len() == 2
+    assert linesOf("")[0] == ""
+    assert emitLines(Vec.new()) == ""
+    assert emitLines(["a", "b"]) == "a\nb\n"
+}
+
+test "trailing connector words are dropped from a thought-ending line" {
+    assert cleanDanglingLine("fix the") == "fix"
+    assert cleanDanglingLine("ship it and the") == "ship it"
+    assert cleanDanglingLine("word the,") == "word"
+    assert cleanDanglingLine("a") == "a"
+    assert cleanDanglingLine("the") == "the"
+    assert cleanDanglingLine("use the parser") == "use the parser"
+    assert cleanDanglingLine("x and the or") == "x"
+    assert cleanDanglingLine("revert bad commit") == "revert bad commit"
+}
+
+test "cleanDanglingWords cleans the first line and the last non-blank line" {
+    assert cleanDanglingWords("fix the\n\nbody and") == "fix\n\nbody"
+    assert cleanDanglingWords("feat: ok\n\n\n") == "feat: ok"
+    assert cleanDanglingWords("") == ""
+}
+
+test "body wraps to the configured width and the subject is untouched" {
+    let cleaned = "feat(core): a subject here\n\nthis body line is definitely longer than eighty two columns surely yes indeed more words follow here"
+    let draft = postprocess(cleaned, BODY_WRAP_WIDTH)
+    assert draft.subject == "feat(core): a subject here"
+    let subject = draft.subject.clone()
+    for line in draft.rendered.split("\n") {
+        assert line.len() <= BODY_WRAP_WIDTH || line == subject
+    }
+    assert draft.rendered.starts_with("feat(core): a subject here\n\n")
+}
+
+test "subject-only responses do not gain a body" {
+    let draft = postprocess("feat: just this", BODY_WRAP_WIDTH)
+    assert draft.rendered == "feat: just this"
+    assert draft.subject == "feat: just this"
+}
+
+test "a word longer than the width stands alone" {
+    let long = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let out = wrapText("${long} tail\n".clone(), 82)
+    let lines = out.split("\n")
+    assert lines[0] == long.clone()
+    assert lines[1] == "tail"
+}
+
+test "wrapText preserves blank lines and reflows paragraphs" {
+    let out = wrapText("one two three\n\nfour five\n", 82)
+    assert out == "one two three\n\nfour five"
+}

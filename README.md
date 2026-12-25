@@ -7,41 +7,72 @@ pre-fills the commit editor. It never blocks a commit: every failure path falls
 back to the normal empty message. (Sole exception: Ctrl-C/kill aborts the commit
 — and cleans up its temp files — as any interrupt would.)
 
+quad is written in [Blood](https://github.com/anomalyco/blood). The published
+artifacts are native binaries — `prepare-commit-msg-<platform>` for the hook and
+`installer-<platform>` for the installer — plus the `install.sh` bootstrap and
+`checksums.txt`. There is no JavaScript runtime dependency at install or commit
+time.
+
+| Platform     | Artifact suffix |
+| ------------ | --------------- |
+| Linux x86-64 | `linux-x86_64`  |
+| Linux arm64  | `linux-arm64`   |
+| macOS arm64  | `macos-arm64`   |
+
+System requirements follow the Blood toolchain's own: Linux (glibc 2.27+) on
+x86-64-v3 or arm64 hosts, and macOS 15+ on arm64.
+
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/organiqlabs/quad/v1.0.2/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/organiqlabs/quad/v2.0.0/install.sh | bash
 ```
 
-**Prerequisite: Bun 1.4+** must be on your `PATH` when you commit. The published hook is a
-single file with a POSIX sh preamble that hands off to Bun; without Bun it prints one
-warning and exits 0, so your commit still proceeds — you just do not get an AI draft.
-Install Bun from <https://bun.com> before installing quad if you want drafting.
+That installs the `prepare-commit-msg` hook into your **global git hooks
+directory** — `~/.config/git/hooks` by default, or the directory your global
+`core.hooksPath` points at — so it runs in every repository. If
+`core.hooksPath` isn't set yet, the installer creates `~/.config/git/hooks`,
+sets `core.hooksPath` globally to point at it, and warns loudly: **a global
+`core.hooksPath` makes Git ignore every repository's `.git/hooks` directory,
+so any pre-existing repo-local hooks stop running.** Use `--dir PATH` or
+`--all ROOT` to avoid that. Other modes: `--dir PATH` (one repo at PATH;
+repeatable), `--all ~/src` (every repo under a root), `--global` (explicit
+form of the default), `--uninstall` (removes only if it matches the published
+checksum; add `--force` to override), `--print-tag` (prints the release tag
+and exits).
 
-That installs the `prepare-commit-msg` hook into your **global git hooks directory** —
-`~/.config/git/hooks` by default, or the directory your global `core.hooksPath` points at —
-so it runs in every repository. If `core.hooksPath` isn't set yet, the installer creates
-`~/.config/git/hooks`, sets `core.hooksPath` globally to point at it, and warns loudly:
-**a global `core.hooksPath` makes Git ignore every repository's `.git/hooks` directory, so
-any pre-existing repo-local hooks stop running.** Use `--dir PATH` or `--all ROOT` to avoid
-that. Other modes: `--dir PATH` (one repo at PATH; repeatable), `--all ~/src` (every repo under a root),
-`--global` (explicit form of the default), `--uninstall` (removes only if it matches the
-published checksum; add `--force` to override), `--print-tag` (prints the release tag and
-exits). The installer verifies the downloaded hook against `checksums.txt` from the same tag
-and refuses to install unverified code. `--print-tag` is the stable reader for the tag: it
-prints `TAG` and exits 0 before any dependency checks or config writes, so tooling never has
-to parse the assignment out of this script. `tools/check-version.ts` and `tests/version.test.ts` consume it.
-Note: when `core.hooksPath` is set anywhere (global or repo-local), `--dir`/`--all` install
-into the hooks directory git resolves for those repos — possibly a shared global directory —
-not `.git/hooks`.
-Installer download overrides (test seams): `QUAD_RAW_URL` (or its legacy alias `QUAD_RAW`)
-replaces the base URL from which `install.sh` fetches `checksums.txt` and `installer.ts`;
-`QUAD_TAG` replaces the tag in the default base when the bundled installer runs directly.
-`install.sh` exports `QUAD_TAG` and `QUAD_RAW` itself, so setting those by hand does not
-change a bootstrap-driven install. **Warning:** these variables choose the source of the
-checksums and of the executable the installer verifies and runs. They exist for the offline
-installer test suite; do not set them in production, because a redirected base can install
-code you did not audit.
+The bootstrap detects your platform, downloads `checksums.txt` and the
+matching `installer-<platform>` binary from the release tag, verifies the
+binary's sha256 against the published checksum, and only then runs it. The
+installer in turn downloads `prepare-commit-msg-<platform>`, verifies it
+against the same `checksums.txt`, and refuses to install unverified code.
+`--print-tag` is the stable reader for the tag: it prints `TAG` and exits 0
+before any dependency check or config write, so tooling never has to parse
+the assignment out of the script. `tools/check-version.sh` and the version
+tests consume it.
+
+On a platform with no published binary, the bootstrap exits with a clear
+error. Build from source instead: clone the repo, install the Blood toolchain
+(Clang 16+ required), run `sh tools/build.sh`, then run the built
+`./installer-<platform>` (or `sh tools/install.sh` from the checkout, which
+builds it for you when the prebuilt binary is absent).
+
+Installer download overrides (test seams): `QUAD_RAW_URL` (or its legacy alias
+`QUAD_RAW`) replaces the base URL from which `install.sh` fetches
+`checksums.txt` and the installer binary; `QUAD_TAG` replaces the tag in the
+default base when the installer runs directly. `install.sh` exports `QUAD_TAG`
+and `QUAD_RAW` itself, so setting those by hand does not change a
+bootstrap-driven install. **Warning:** these variables choose the source of
+the checksums and of the executable the installer verifies and runs. They
+exist for the offline installer test suite; do not set them in production,
+because a redirected base can install code you did not audit. When the base
+is not `https://`, the bootstrap also permits plain `http://` for the fetch
+(the production default is always https). A base may also be a local
+directory path: the installer then reads `checksums.txt` and the binaries
+from that directory, applying the same sha256 verification. Checkout
+installs (`sh install.sh` inside a clone, with neither override set) do this
+automatically against the clone itself, so they work before any tag is
+published.
 
 Then verify:
 
@@ -49,39 +80,43 @@ Then verify:
 test -x "$(git config --global core.hooksPath)/prepare-commit-msg" && echo hook-installed
 ```
 
-Prefer no curl-pipe? The manual equivalent:
+Prefer no curl-pipe? The manual equivalent (adjust the suffix):
 
 ```sh
 mkdir -p "$HOME/.config/git/hooks"
 [ -n "$(git config --global core.hooksPath)" ] || git config --global core.hooksPath "$HOME/.config/git/hooks"
 curl -fsSL -o "$(git config --global core.hooksPath)/prepare-commit-msg" \
-  https://raw.githubusercontent.com/organiqlabs/quad/v1.0.2/prepare-commit-msg
+  https://raw.githubusercontent.com/organiqlabs/quad/v2.0.0/prepare-commit-msg-linux-x86_64
 chmod 0755 "$(git config --global core.hooksPath)/prepare-commit-msg"
 ```
 
 Per-repo instead of global? Swap `$(git config --global core.hooksPath)` for
 `$(git rev-parse --git-path hooks)` and skip the config line. To go back,
-`git config --global --unset core.hooksPath` restores per-repo hooks. `--uninstall` does
-that automatically when quad set the path and no other hooks share the directory; it
-never removes a `core.hooksPath` you configured yourself.
+`git config --global --unset core.hooksPath` restores per-repo hooks.
+`--uninstall` does that automatically when quad set the path and no other
+hooks share the directory; it never removes a `core.hooksPath` you configured
+yourself.
 
-The default/global install resolves the global hooks directory from `core.hooksPath` if it is
-set. Otherwise it uses `$XDG_CONFIG_HOME/git/hooks` when `XDG_CONFIG_HOME` is set to an absolute
-path, and `~/.config/git/hooks` (resolved from `HOME`) otherwise; a relative `XDG_CONFIG_HOME`
-is ignored with a warning. If `HOME` is unset it exits with a clear error telling you to set it
-or use `--dir`/`--all`. Per-repo installs do not need `HOME`.
+The default/global install resolves the global hooks directory from
+`core.hooksPath` if it is set. Otherwise it uses
+`$XDG_CONFIG_HOME/git/hooks` when `XDG_CONFIG_HOME` is set to an absolute
+path, and `~/.config/git/hooks` (resolved from `HOME`) otherwise; a relative
+`XDG_CONFIG_HOME` is ignored with a warning. If `HOME` is unset it exits with
+a clear error telling you to set it or use `--dir`/`--all`. Per-repo installs
+do not need `HOME`.
 
 The file is named `prepare-commit-msg`, and that's what it installs as — Git's
-`prepare-commit-msg` hook. It is not the `pre-commit.com` framework and not the
-sibling `organiqbit-hooks` TypeScript project. For dogfooding, refresh the hook in the
-directory Git actually resolves for this repo. When `core.hooksPath` is set — the installer
-sets it globally by default — a copy in `.git/hooks` is shadowed and never runs:
+`prepare-commit-msg` hook. It is not the `pre-commit.com` framework. For
+dogfooding, refresh the hook in the directory Git actually resolves for this
+repo. When `core.hooksPath` is set — the installer sets it globally by
+default — a copy in `.git/hooks` is shadowed and never runs:
 
 ```sh
-install -m755 prepare-commit-msg "$(git rev-parse --git-path hooks)/prepare-commit-msg"
+install -m755 prepare-commit-msg-linux-x86_64 "$(git rev-parse --git-path hooks)/prepare-commit-msg"
 ```
 
-`git rev-parse --git-path hooks` resolves correctly with or without `core.hooksPath`.
+`git rev-parse --git-path hooks` resolves correctly with or without
+`core.hooksPath`.
 
 ## Use
 
@@ -91,10 +126,13 @@ SKIP_AI_COMMIT=1 git commit # bypass entirely
 prepare-commit-msg --print-draft  # print the generated draft to stdout
 ```
 
-Set `GEMINI_API_KEY` first. On the warning paths — e.g. a missing tool, an unreadable or
-fifo message file, an unparseable or oversized API response, an unwritable message directory,
-a git failure, an unsafe or unset key — the hook prints a one-line
-reason to stderr and exits 0 without modifying your message. On `SKIP_AI_COMMIT=1`, `-m`/merge/squash/amend, a message file that already has content, or an empty staged diff it exits 0 silently. Either way, the commit behaves exactly as if the hook weren't installed.
+Set `GEMINI_API_KEY` first. On the warning paths — e.g. a missing tool, an
+unreadable or fifo message file, an unparseable or oversized API response, an
+unwritable message directory, a git failure, an unsafe or unset key — the
+hook prints a one-line reason to stderr and exits 0 without modifying your
+message. On `SKIP_AI_COMMIT=1`, `-m`/merge/squash/amend, a message file that
+already has content, or an empty staged diff it exits 0 silently. Either way,
+the commit behaves exactly as if the hook weren't installed.
 
 <!-- BEGIN GENERATED KNOBS -->
 
@@ -133,15 +171,20 @@ budget that caused the cut. API responses over 10 MiB are refused by the transpo
 
 ### Endpoint overrides (test seams, not production settings)
 
-`GEMINI_API_URL` replaces the Gemini endpoint used by the hook. **Warning:** the full staged
-diff is sent to that URL and `GEMINI_API_KEY` is still attached in the `x-goog-api-key`
-header. It exists so the local test suite can point the hook at a stub server. Do not set it
-in a real commit environment and never point it at an endpoint you do not control. It is not
+`GEMINI_API_URL` replaces the Gemini endpoint used by the hook. **Warning:**
+the full staged diff is sent to that URL and `GEMINI_API_KEY` is still
+attached in the `x-goog-api-key` header. It exists so the local test suites
+can point the hook at a stub server. Do not set it in a real commit
+environment and never point it at an endpoint you do not control. It is not
 part of the generated knob table above; the public endpoint is
 `https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`.
+The HTTP client is provided fail-closed — the real endpoint is reached over
+HTTPS to public addresses — and cleartext or private-address targets unlock
+only when `GEMINI_API_URL` is set (this seam), never by default.
 
-Staged secret/credential material is excluded from the diff sent to the API, matched
-at any depth (root and nested), case-insensitively. The generated deny-list is:
+Staged secret/credential material is excluded from the diff sent to the API,
+matched at any depth (root and nested), case-insensitively. The generated
+deny-list is:
 
 <!-- BEGIN GENERATED DENY-LIST -->
 
@@ -158,53 +201,59 @@ at any depth (root and nested), case-insensitively. The generated deny-list is:
 
 <!-- END GENERATED DENY-LIST -->
 
-The exclude list deliberately errs on the safe side: a legitimate file whose name matches an
-exclude pattern (e.g. `*secrets.*`) is kept out of the payload — that is intentional. `.git` history and
-hook files are not part of the payload, and the API key is never exposed in `ps` output.
-The list above is generated from [secret-excludes.registry](secret-excludes.registry); edit the
-registry and run `bun run generate-excludes`, never the generated block.
+The exclude list deliberately errs on the safe side: a legitimate file whose
+name matches an exclude pattern (e.g. `*secrets.*`) is kept out of the
+payload — that is intentional. `.git` history and hook files are not part of
+the payload, and the API key is never exposed in `ps` output. The registry is
+the single source of truth; edit it and run `sh tools/generate-excludes.sh`,
+never the generated blocks.
 
 ## Development
 
-The [package.json](package.json) scripts — each a one-line delegation to a `tools/*.ts`
-gate — are the single source of truth for the install and verification commands. Run every
-local gate with:
+Every local gate runs through one script:
 
 ```sh
-bun run test                  # syntax, generated-block drift, version, suites, checksums, bundle drift
-bun run generate-excludes     # regenerate the four deny-list copies from the registry
-bun run generate-knobs        # regenerate knob docs from the hook constants
-bun run check-installed-hook  # dogfooding: does the installed hook match checksums.txt?
-bun run help                  # all targets (install, uninstall, checksums, ...)
+sh tools/test.sh              # check, lint, unit suites, generated drift, version, bundles, checksums, e2e
+sh tools/build.sh             # build hook + installer binaries for this platform
+sh tools/checksums.sh         # regenerate checksums.txt after an artifact edit (--check verifies)
+sh tools/generate-excludes.sh # regenerate deny-list copies from the registry
+sh tools/generate-knobs.sh    # regenerate knob docs from hook constants
+sh tools/check-version.sh     # verify release references match TAG
+sh tools/check-installed-hook.sh # dogfooding: does the installed hook match checksums.txt?
+sh tools/help.sh              # all entry points
 ```
 
-After pushing a release tag, run `bun run check-release` (network): it fetches `checksums.txt`,
-`install.sh`, `prepare-commit-msg` and `installer.ts` from `TAG`, verifies the published hashes
-for the three checksummed artifacts, and performs
-a throwaway `--dir` install in a scratch repo. [RELEASING.md](RELEASING.md) requires it; it is
-deliberately outside `bun run test`, which stays offline.
+`blood test` runs the Blood unit suites; `tests/e2e/` holds shell suites that
+drive the built binaries against a local Blood stub server (no network).
+After pushing a release tag, run `sh tools/check-release.sh` (network): it
+fetches `checksums.txt`, `install.sh`, and the platform binaries from `TAG`,
+verifies the published hashes, and performs a throwaway `--dir` install in a
+scratch repo. [RELEASING.md](RELEASING.md) requires it; it is deliberately
+outside `sh tools/test.sh`, which stays offline.
 
-From a checkout, `bun run install` runs the installer (global by default); pass
-`bun run install -- --dir PATH` for a narrower scope. The plain `curl … | bash` command
-above remains the way to install without a checkout.
+From a checkout, `sh tools/install.sh` runs the installer (global by
+default); pass args after the script for a narrower scope, e.g.
+`sh tools/install.sh --dir PATH`. The plain `curl … | bash` command above
+remains the way to install without a checkout.
 
-Deps: `bash` (install/bootstrap) and **Bun 1.4+** (hook and installer runtime). The hook
-is a single self-contained file: a POSIX sh preamble hands off to Bun, which runs the
-bundled TypeScript. With no Bun on `PATH` it prints one warning and exits 0 rather than
-blocking the commit. The API key goes in the request header, never in process arguments.
+Deps: **Blood** (toolchain matching `package.blood`; `blood` on `PATH`) and
+**Clang 16+** (`$BLOOD_CC`) for builds; `git` at commit/install time; `curl`
+and `sha256sum` (or `shasum`) for the piped bootstrap; POSIX `sh` for the
+bootstrap and gate scripts. The hook and installer are single native,
+self-contained binaries — no runtime dependencies beyond the OS. The API key
+goes in the request header, never in process arguments.
 
-The installer bootstrap needs `curl`, `git`, `awk`, and `sha256sum` (or `shasum` on
-BSD/macOS) for the piped install; a checkout uses the local TypeScript sources and only
-needs `git`. `bun run test` runs `bun check`, `bun fmt --check`, the generators in check mode,
-the version checker and its suite, a checksum diff, a bundle-drift check (fresh rebuild in a
-scratch dir byte-compared with the published bundles), and the `bun test` suites. No CI and
-no runtime npm dependencies (`@types/bun` is a dev-only type package). `bun run check-release`
-needs network access and also uses `curl` and `git` subprocesses.
+Note on transport security: the hook's HTTPS client comes from Blood's
+`pkg/http`/`pkg/tls`, which its own documentation marks pre-alpha and
+unaudited. The draft is advisory and the hook fails open (no draft) on any
+transport error, but do not point `GEMINI_API_KEY` at this hook in
+environments requiring audited TLS.
 
-Release procedure (bumping the tag, checksums, and docs): [RELEASING.md](RELEASING.md). `TAG` in
-`install.sh` is the single source of truth for the version; read it through
-`bash install.sh --print-tag` rather than parsing the assignment.
-Repo conventions for agents: [AGENTS.md](AGENTS.md).
+Release procedure (bumping the tag, building the platform binaries,
+checksums, and docs): [RELEASING.md](RELEASING.md). `TAG` in `install.sh` is
+the single source of truth for the version; read it through
+`sh install.sh --print-tag` rather than parsing the assignment. Repo
+conventions for agents: [AGENTS.md](AGENTS.md).
 
 ## License
 

@@ -1,0 +1,187 @@
+namespace quad
+
+/// A post-processed draft: untouched subject line plus rendered message.
+pub struct Draft {
+    pub subject: str,
+    pub rendered: str,
+}
+
+fn codepoints(s: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.new()
+    for c in s.chars() {
+        out.push(c.to_u64().to_u32())
+    }
+    out
+}
+
+fn fromCodepoints(cps: Vec<u32>) -> str {
+    let out: str = ""
+    for c in cps {
+        std.text.push_scalar(mut out, c)
+    }
+    out
+}
+
+fn isWsCp(c: u32) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 11 || c == 12 || c == 13 || c == 133 || c == 160 ||
+        c == 5760 || (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 ||
+        c == 8287 || c == 12288 || c == 65279
+}
+
+fn isPunctCp(c: u32) -> bool {
+    c == 46 || c == 44 || c == 59 || c == 58 || c == 33 || c == 63
+}
+
+fn isLetterCp(c: u32) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c >= 128
+}
+
+fn isConnector(word: str) -> bool {
+    match word {
+        "a" => true,
+        "an" => true,
+        "the" => true,
+        "and" => true,
+        "or" => true,
+        "but" => true,
+        "nor" => true,
+        "yet" => true,
+        "so" => true,
+        "for" => true,
+        "with" => true,
+        "of" => true,
+        "to" => true,
+        "in" => true,
+        "on" => true,
+        "at" => true,
+        "by" => true,
+        "from" => true,
+        "as" => true,
+        _ => false,
+    }
+}
+
+fn trimEndWs(cps: Vec<u32>, endIn: u64) -> u64 {
+    let end = endIn
+    while end > 0 && isWsCp(cps[end - 1]) {
+        end -= 1
+    }
+    end
+}
+
+/// Drop trailing connector words from one line, never emptying it.
+/// Equivalent to repeatedly applying
+/// `/^([\s\S]*\s)(a|an|the|and|or|but|nor|yet|so|for|with|of|to|in|on|at|by|from|as)[.,;:!?]*\s*$/`.
+pub fn cleanDanglingLine(line: str) -> str {
+    let cur = codepoints(line)
+    loop {
+        let e = trimEndWs(cur, cur.len())
+        let i0 = e
+        while i0 > 0 && isPunctCp(cur[i0 - 1]) {
+            i0 -= 1
+        }
+        let j = i0
+        while j > 0 && isLetterCp(cur[j - 1]) {
+            j -= 1
+        }
+        if j == i0 || j == 0 || !isWsCp(cur[j - 1]) {
+            break
+        }
+        let word = fromCodepoints(cur.slice(j, i0))
+        if !isConnector(word) {
+            break
+        }
+        let pend = trimEndWs(cur, j - 1)
+        if pend == 0 {
+            break
+        }
+        cur = cur.slice(0, pend)
+    }
+    fromCodepoints(cur)
+}
+
+/// Drop dangling connector words from the first line and from the last
+/// non-blank line (the first line is the subject, cleaned unconditionally).
+pub fn cleanDanglingWords(text: str) -> str {
+    let withNl = text.clone()
+    withNl.push("\n")
+    let lines = linesOf(withNl)
+    if lines.is_empty() {
+        return ""
+    }
+    let first = cleanDanglingLine(lines[0].clone())
+    let _old0 = std.mem.replace(mut lines[0], move first)
+    let idx = lines.len()
+    while idx > 0 {
+        let i = idx - 1
+        if hasNonBlank(lines[i].clone()) {
+            if i > 0 {
+                let cleaned = cleanDanglingLine(lines[i].clone())
+                let _oldi = std.mem.replace(mut lines[i], move cleaned)
+            }
+            break
+        }
+        idx -= 1
+    }
+    stripTrailingNewlines(emitLines(lines))
+}
+
+/// Drop leading blank lines and trailing newlines (the `$(...)` assignment value).
+pub fn dropLeadingBlankLinesStripped(s: str) -> str {
+    stripTrailingNewlines(dropLeadingBlankLinesSed(s))
+}
+
+/// Re-wrap body text to `width` columns, preserving blank lines. Words longer
+/// than the width stand alone on their own line.
+pub fn wrapText(body: str, width: u64) -> str {
+    let out: Vec<str> = Vec.new()
+    let cur: str = ""
+    for line in linesOf(body) {
+        if !hasNonBlank(line) {
+            if !cur.is_empty() {
+                out.push(cur.clone())
+                cur = ""
+            }
+            out.push("")
+            continue
+        }
+        for word in line.split(" ") {
+            if cur.is_empty() {
+                cur = word.clone()
+            } else if charCount(cur) + 1 + charCount(word) <= width {
+                cur.push(" ")
+                cur.push(word)
+            } else {
+                out.push(cur.clone())
+                cur = word.clone()
+            }
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur.clone())
+    }
+    stripTrailingNewlines(emitLines(out))
+}
+
+/// The full post-processing pipeline applied to the cleaned response.
+pub fn postprocess(cleaned: str, bodyWidth: u64) -> Draft {
+    let withCleanTail = cleanDanglingWords(cleaned)
+    let allLines = linesOf(withCleanTail)
+    let subject = if allLines.is_empty() { "" } else { allLines[0].clone() }
+    let rem = if allLines.len() > 1 {
+        std.text.join(allLines.slice(1, allLines.len()), "\n")
+    } else {
+        ""
+    }
+    let rem2 = if rem.starts_with("\n") { rem[1..rem.len()].clone() } else { rem.clone() }
+    let body = dropLeadingBlankLinesStripped(rem2)
+    if body.is_empty() {
+        Draft { subject: subject.clone(), rendered: subject.clone() }
+    } else {
+        let wrapped = wrapText("$body\n", bodyWidth)
+        Draft {
+            subject: subject.clone(),
+            rendered: "$subject\n\n$wrapped",
+        }
+    }
+}

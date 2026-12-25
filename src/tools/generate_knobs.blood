@@ -1,0 +1,232 @@
+namespace quad.tools.generate_knobs
+
+// Regenerate the knob documentation blocks from the hook constants.
+// The Blood constants are the only source of truth; never hand-edit a block.
+
+fn toolErr(message: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("generate-knobs: $message")
+}
+
+fn knobValues() -> Vec<(str, str)> {
+    [
+        ("MODEL", quad.DEFAULT_MODEL.clone()),
+        ("TOKENS", "${quad.DEFAULT_MAX_INPUT_TOKENS}"),
+        ("TIMEOUT", "${quad.DEFAULT_TIMEOUT}"),
+        ("BODY_WIDTH", "${quad.BODY_WRAP_WIDTH}"),
+        ("SUBJECT_WIDTH", "${quad.SUBJECT_WRAP_WIDTH}"),
+        ("CHARS", "${quad.CHARS_PER_TOKEN}"),
+        ("OVERHEAD", "${quad.PROMPT_OVERHEAD_CHARS}"),
+        ("FLOOR", "${quad.MIN_DIFF_CHARS}"),
+        ("CAP", "${quad.deriveDiffCap(quad.DEFAULT_MAX_INPUT_TOKENS)}"),
+        ("D_TOKENS", "${quad.MAX_DIGITS_TOKENS}"),
+        ("D_DIFF", "${quad.MAX_DIGITS_DIFF}"),
+        ("D_TIMEOUT", "${quad.MAX_DIGITS_TIMEOUT}"),
+        ("STAT_BYTES", "${quad.STAT_CAP_BYTES}"),
+        ("RESPONSE_MIB", "${quad.MAX_RESPONSE_BYTES / 1048576}"),
+    ]
+}
+
+fn fill(template: str, values: Vec<(str, str)>) -> Result<str, str> {
+    let out: str = ""
+    let pos = 0u64
+    loop {
+        if pos >= template.len() {
+            break
+        }
+        let rest = template[pos..template.len()].clone()
+        let openAt = try { rest.find("{{")? } catch {
+            std.NotFound { .. } => {
+                out.push(rest)
+                break
+            }
+        }
+        out.push(rest[0..openAt].clone())
+        let afterOpen = openAt + 2
+        let keyStart = pos + afterOpen
+        let tail = template[keyStart..template.len()].clone()
+        let closeAt = try { tail.find("}}")? } catch {
+            std.NotFound { .. } => return .Err("unterminated knob placeholder")
+        }
+        let key = tail[0..closeAt].clone()
+        let value = match lookup(values, key) {
+            .Some(v) => v,
+            .None => return .Err("unknown knob placeholder {{{$key}}}"),
+        }
+        out.push(value)
+        pos = keyStart + closeAt + 2
+    }
+    .Ok(out.clone())
+}
+
+fn lookup(values: Vec<(str, str)>, key: str) -> Option<str> {
+    for (k, v) in values {
+        if k == key {
+            return .Some(v.clone())
+        }
+    }
+    .None
+}
+
+fn trimEndAll(s: str) -> str {
+    let owned = std.bytes.of_str(s)
+    let bytes: [u8] = owned.view_of()
+    let end = bytes.len
+    while end > 0 && (bytes[end - 1] == ' ' || bytes[end - 1] == '\t' || bytes[end - 1] == '\r' || bytes[end - 1] == '\n') {
+        end -= 1
+    }
+    if end == bytes.len { s.clone() } else { s[0..end].clone() }
+}
+
+const README_TEMPLATE: str = r#"The draft is post-processed once: trailing dangling connector words (e.g. a response ending in
+"and the") are dropped, and the body is re-wrapped to {{BODY_WIDTH}} columns while the subject line is left
+as the model wrote it.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | — | Required. Sent in the request header, never argv |
+| `GEMINI_MODEL` | `{{MODEL}}` | Model ID |
+| `GEMINI_MAX_INPUT_TOKENS` | `{{TOKENS}}` | Input token budget; derives the diff cap |
+| `GEMINI_MAX_DIFF_CHARS` | (derived: `{{CAP}}`) | Manual cap override; may only narrow the budget |
+| `GEMINI_TIMEOUT` | `{{TIMEOUT}}` | Seconds before the request gives up |
+| `GEMINI_DETAIL_LEVEL` | `minimal` | Detail tier: `minimal` \| `standard` \| `detailed` |
+
+Knob fallbacks: values that are non-numeric, zero-style (e.g. `00`), or oversized fall back to the
+default (`>{{D_TOKENS}}`-digit token budget, `>{{D_DIFF}}`-digit diff, `>{{D_TIMEOUT}}`-digit timeout). An invalid
+`GEMINI_MODEL` id warns and falls back to `{{MODEL}}`.
+
+The diff cap is derived from the input token budget rather than fixed, so it tracks your plan
+tier: `cap = GEMINI_MAX_INPUT_TOKENS * {{CHARS}} - {{OVERHEAD}}`, floored at {{FLOOR}} characters. The default {{TOKENS}}
+tokens yields an {{CAP}}-character cap. **This is a heuristic, not exact token accounting:** the
+`{{CHARS}}` chars/token ratio and the `{{OVERHEAD}}`-character overhead are conservative rules of thumb that
+have never been measured against Gemini's tokenizer or a real per-minute quota. The formula
+deliberately truncates early (code tokenizes denser than prose, and the cushion reserves room
+for the prompt and model output) rather than risk a request the API rejects. Treat the default
+as a safe starting point and tune `GEMINI_MAX_INPUT_TOKENS` empirically: **on a free tier,
+lower it; on a paid tier, raise it.**
+Setting `GEMINI_MAX_DIFF_CHARS` explicitly overrides the derived value but can only narrow it — a
+larger value is clamped down, because the token budget is the hard ceiling. If the cap falls
+mid-line, the raw slice is used and the truncation note says so; the note also names the token
+budget that caused the cut. API responses over {{RESPONSE_MIB}} MiB are refused by the transport.
+"#
+
+const AGENTS_TEMPLATE: str = r#"- Diff cap is derived from an **input-token budget**, not a blind constant:
+  `cap_chars = GEMINI_MAX_INPUT_TOKENS * {{CHARS}} - {{OVERHEAD}}` (floored at {{FLOOR}}), because the diff has to fit
+  the plan tier's input quota — a fixed 30000 chars can blow a free-tier per-minute budget and
+  surface as a silent `no message generated`. `GEMINI_MAX_INPUT_TOKENS` default {{TOKENS}} (⇒ {{CAP}}-char
+  cap); the {{CHARS}} chars/token ratio is deliberately conservative (code tokenizes denser than prose, so
+  under-estimating truncates early rather than risking a rejected request). Raise it for a paid
+  tier; the NOTE names the budget so a truncated payload is self-explaining. The `{{CHARS}}` chars/token
+  ratio and `{{OVERHEAD}}`-char overhead are **unmeasured heuristics**, not tokenizer/quota measurements;
+  keep describing them that way in docs and tune the budget empirically rather than claiming
+  exact accounting.
+  `GEMINI_MAX_DIFF_CHARS`, when set, is a manual override that may only **narrow**: a value above
+  the derived cap is clamped down to it (the token budget is a hard ceiling), so a stale large
+  value cannot silently push the request past the quota. Truncation itself is unchanged: cut at a
+  line boundary, or a raw slice with different NOTE wording when no newline exists in the cut.
+  `GEMINI_MODEL` default `{{MODEL}}` (validated against `A-Za-z0-9._-`; anything else
+  warns and falls back); `GEMINI_TIMEOUT` default {{TIMEOUT}}s (over {{D_TIMEOUT}} digits ⇒ {{TIMEOUT}}).
+  Env-var fallback rules (all zero-style values such as `00` count as zero, which
+  also falls back): `GEMINI_MAX_INPUT_TOKENS` non-numeric, ≤0, or >{{D_TOKENS}} digits → {{TOKENS}};
+  `GEMINI_MAX_DIFF_CHARS` non-numeric, ≤0, or >{{D_DIFF}} digits → the token-derived cap;
+  `GEMINI_TIMEOUT` non-numeric, ≤0, or >{{D_TIMEOUT}} digits → {{TIMEOUT}}. `git diff` runs with `--no-ext-diff --no-textconv`
+  so user config/textconv drivers can't alter or leak the payload; `--stat` is capped at
+  {{STAT_BYTES}} bytes (byte-accurate precheck; a possibly partial first tail line is dropped on cut;
+  a single >{{STAT_BYTES}}-byte stat line with no newline is kept as the raw {{STAT_BYTES}}-byte slice).
+- Output: Conventional Commits is requested in the prompt; there is no configurable subject or
+  body knob. After fence/control-char stripping, the response goes through one post-processing
+  pipeline: `clean_dangling_words` drops trailing connector words from the last non-empty line,
+  then `wrap_text` re-wraps the body to a fixed {{BODY_WIDTH}} columns (`BODY_WRAP_WIDTH`), reassembling it
+  under the untouched subject. Prepends the draft above git's existing comment block (written
+  via same-dir temp file + rename).
+- `GEMINI_DETAIL_LEVEL` picks the detail tier sent in the prompt: `minimal` (default) | `standard`
+  | `detailed` (case-insensitive); anything unrecognized warns and falls back to minimal. It does
+  not alter the message text.
+"#
+
+struct Target {
+    path: str,
+    begin: str,
+    end: str,
+}
+
+fn run() -> u8 needs { std.sys.Host } {
+    let argv = std.os.args()
+    let check = false
+    if argv.len() > 0 {
+        if argv[0] == "--check" {
+            check = true
+        } else {
+            std.sys.Stdio.eprintln("usage: generate-knobs [--check]")
+            return 2
+        }
+    }
+    let root = match quad.tools.shared.findRoot() {
+        .Some(r) => r,
+        .None => {
+            toolErr("package.blood not found; run from a quad checkout")
+            return 1
+        }
+    }
+    let values = knobValues()
+    let readmePayload = match fill(README_TEMPLATE.clone(), values) {
+        .Ok(v) => trimEndAll(v),
+        .Err(message) => {
+            toolErr(message)
+            return 1
+        }
+    }
+    let agentsPayload = match fill(AGENTS_TEMPLATE.clone(), values) {
+        .Ok(v) => trimEndAll(v),
+        .Err(message) => {
+            toolErr(message)
+            return 1
+        }
+    }
+    let targets: Vec<(Target, str)> = [
+        (Target { path: "$root/README.md", begin: quad.KNOBS_BEGIN.clone(), end: quad.KNOBS_END.clone() }, readmePayload.clone()),
+        (Target { path: "$root/AGENTS.md", begin: "<!-- BEGIN GENERATED KNOB CONTRACT -->", end: "<!-- END GENERATED KNOB CONTRACT -->" }, agentsPayload.clone()),
+    ]
+    let failed = false
+    for (target, payload) in targets {
+        let text = match quad.tools.shared.readTextOrNone(target.path) {
+            .Some(t) => t,
+            .None => {
+                toolErr("cannot read ${target.path}")
+                return 1
+            }
+        }
+        let out = match quad.replaceBlock(text, quad.BlockMarkers { begin: target.begin.clone(), end: target.end.clone() }, payload) {
+            .Ok(v) => v,
+            .Err(_) => {
+                toolErr("marker not found in ${target.path}: ${target.begin}")
+                return 1
+            }
+        }
+        if check {
+            if out != text {
+                toolErr("generated block is stale in ${target.path} (run bash tools/generate-knobs.sh)")
+                failed = true
+            }
+        } else {
+            if !quad.tools.shared.writeText(target.path, out) {
+                toolErr("cannot write ${target.path}")
+                return 1
+            }
+        }
+    }
+    if failed {
+        return 1
+    }
+    if check {
+        std.sys.Stdio.eprintln("generated knob blocks are current")
+    } else {
+        std.sys.Stdio.eprintln("regenerated knob docs from hook constants")
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run()
+    }
+}
