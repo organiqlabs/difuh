@@ -18,7 +18,7 @@ test "messageDir follows dirname semantics" {
 }
 
 test "readable regular file and writable dir probes" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("quad-msg-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let file = t.join("f.txt")?
@@ -32,17 +32,19 @@ test "readable regular file and writable dir probes" {
     }
 }
 
+fn noopRegister(path: str) -> () {}
+
 test "formatted response is written above the comment block" {
-    provide { std.sys.Host, std.os.Libc, quad.QuadTrap } {
+    provide { std.sys.Host, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("quad-write-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let msg = t.join("COMMIT_EDITMSG")?
         let original = "# Please enter the commit message\n"
         std.sys.Fs.write(msg, std.bytes.of_str(original))?
-        let ctx = newRunContext()
-        let outcome = writeDraft(msg, "feat: draft", original, mut ctx, ["AbC123"])
+        let log: str = ""
+        let outcome = writeDraft(msg, "feat: draft", original, ["AbC123"], { (path: str) -> () => { log.push("$path;") } })
         assert outcome.ok
-        assert ctx.sibling == ""
+        assert log == "$msg.ai-commit.AbC123;;"
         let text = std.sys.Fs.read_text(msg)?
         assert text == "feat: draft\n\n# Please enter the commit message\n"
         assert !std.sys.Fs.exists("$msg.ai-commit.AbC123")?
@@ -50,15 +52,14 @@ test "formatted response is written above the comment block" {
 }
 
 test "a pre-existing file at the drawn name is left intact" {
-    provide { std.sys.Host, std.os.Libc, quad.QuadTrap } {
+    provide { std.sys.Host, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("quad-collide-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let msg = t.join("COMMIT_EDITMSG")?
         std.sys.Fs.write(msg, std.bytes.of_str("# c\n"))?
         let squatter = "$msg.ai-commit.AAAAAA"
         std.sys.Fs.write(squatter, std.bytes.of_str("keep me"))?
-        let ctx = newRunContext()
-        let outcome = writeDraft(msg, "feat: draft", "# c\n", mut ctx, ["AAAAAA", "BBBBBB"])
+        let outcome = writeDraft(msg, "feat: draft", "# c\n", ["AAAAAA", "BBBBBB"], noopRegister)
         assert outcome.ok
         assert std.sys.Fs.read_text(squatter)? == "keep me"
         assert std.sys.Fs.read_text(msg)?.starts_with("feat: draft\n\n# c\n")
@@ -66,7 +67,7 @@ test "a pre-existing file at the drawn name is left intact" {
 }
 
 test "a planted symlink at the drawn name is never written through" {
-    provide { std.sys.Host, std.os.Libc, quad.QuadTrap } {
+    provide { std.sys.Host, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("quad-symlink-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let msg = t.join("COMMIT_EDITMSG")?
@@ -74,8 +75,7 @@ test "a planted symlink at the drawn name is never written through" {
         let victim = t.join("victim.txt")?
         std.sys.Fs.write(victim, std.bytes.of_str("victim"))?
         std.sys.Fs.symlink(victim, "$msg.ai-commit.AAAAAA")?
-        let ctx = newRunContext()
-        let outcome = writeDraft(msg, "feat: draft", "# c\n", mut ctx, ["AAAAAA", "BBBBBB"])
+        let outcome = writeDraft(msg, "feat: draft", "# c\n", ["AAAAAA", "BBBBBB"], noopRegister)
         assert outcome.ok
         assert std.sys.Fs.read_text(victim)? == "victim"
         assert std.sys.Fs.read_text(msg)?.starts_with("feat: draft")
@@ -83,7 +83,7 @@ test "a planted symlink at the drawn name is never written through" {
 }
 
 test "exhausting name draws fails without touching the message or squatters" {
-    provide { std.sys.Host, std.os.Libc, quad.QuadTrap } {
+    provide { std.sys.Host, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("quad-exhaust-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let msg = t.join("COMMIT_EDITMSG")?
@@ -98,8 +98,7 @@ test "exhausting name draws fails without touching the message or squatters" {
             suffixes.push("AAAAAA")
             continue(i + 1)
         }
-        let ctx = newRunContext()
-        let outcome = writeDraft(msg, "feat: draft", "# c\n", mut ctx, suffixes)
+        let outcome = writeDraft(msg, "feat: draft", "# c\n", suffixes, noopRegister)
         assert !outcome.ok
         assert outcome.error == "could not create a unique sibling for '$msg'"
         assert std.sys.Fs.read_text(msg)? == "# c\n"
@@ -108,7 +107,7 @@ test "exhausting name draws fails without touching the message or squatters" {
 }
 
 test "the generated suffix is six alphanumerics from a crypto source" {
-    provide { std.sys.Host, std.os.Libc, quad.QuadTrap } {
+    provide { std.sys.Host, std.os.Libc } {
         for _i in 0..20 {
             let sfx = randomSuffix()
             assert sfx.len() == 6

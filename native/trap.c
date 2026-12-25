@@ -4,8 +4,8 @@
  * sibling named by the process-global below (if any) and _exit()s with the
  * conventional 128+signal status, so git aborts the commit exactly as it
  * would for an interrupted hook. The sibling path is registered by the
- * Blood side immediately after the sibling file is created and cleared
- * after the rename, so the handler never touches completed writes. */
+ * Blood hook before the sibling file is created and cleared after the
+ * rename or on failure, so the handler never touches completed writes. */
 #include <signal.h>
 #include <string.h>
 #include <unistd.h>

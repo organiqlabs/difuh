@@ -113,6 +113,15 @@ pub fn draftMessage(env: std.sys.EnvMap, cwd: str) -> Option<Draft> needs { http
     generateDraft(resolved.knobs, apiKey, cwd)
 }
 
+/// Register the sibling path with the native signal trap, or clear it on "".
+fn registerSibling(path: str) needs { quad.QuadTrap } {
+    if path.is_empty() {
+        clearSibling()
+    } else {
+        setSibling(path)
+    }
+}
+
 fn hookRun(env: std.sys.EnvMap) -> u8 needs { std.sys.Host, http.Client, std.os.Libc, quad.QuadTrap } fails { std.sys.IoError } {
     let argv = std.os.args()
     let arg0 = if argv.len() > 0 { argv[0].clone() } else { "" }
@@ -174,20 +183,17 @@ fn hookRun(env: std.sys.EnvMap) -> u8 needs { std.sys.Host, http.Client, std.os.
     }
 
     // Traps let SIGINT/SIGTERM unlink a half-written draft sibling before exit.
-    let runCtx = newRunContext()
     installSignalTraps()
 
     let draft = generateDraft(resolved.knobs, apiKey, "")
     if draft is .None {
-        cleanup(mut runCtx)
         return 0
     }
     let d = match draft {
         .Some(v) => v,
         .None => return 0,
     }
-    let written = writeDraft(messageFile, d.rendered, original, mut runCtx, Vec.new())
-    cleanup(mut runCtx)
+    let written = writeDraft(messageFile, d.rendered, original, Vec.new(), { (path: str) -> () => registerSibling(path) })
     if !written.ok {
         warn("could not write message file; leaving it unchanged")
     }

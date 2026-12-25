@@ -132,12 +132,13 @@ pub struct WriteOutcome {
 ///
 /// The sibling is created with O_CREAT|O_EXCL, so a file or a planted symlink
 /// already occupying the drawn name is neither clobbered nor followed: the
-/// create fails Exists and a fresh name is drawn, as mktemp retries. The
-/// sibling path is registered with the signal trap before writing so an
-/// interrupt can unlink the half-written file; on write failure the sibling
-/// is removed here and Err returned. `suffixes` is a test seam: predetermined
-/// suffixes consumed in order before falling back to the random source.
-pub fn writeDraft(messagePath: str, rendered: str, original: str, mut ctx: RunContext, suffixes: Vec<str>) -> WriteOutcome needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Process, std.os.Libc, quad.QuadTrap } {
+/// create fails Exists and a fresh name is drawn, as mktemp retries. The drawn
+/// sibling is passed to `register` before creation so an interrupt can unlink
+/// the half-written file, and `register("")` clears that registration on every
+/// exit from the attempt. On write failure the sibling is removed here and Err
+/// returned. `suffixes` is a test seam: predetermined suffixes consumed in
+/// order before falling back to the random source.
+pub fn writeDraft(messagePath: str, rendered: str, original: str, suffixes: Vec<str>, register: (str) -> ()) -> WriteOutcome needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Process, std.os.Libc } {
     let payload = rendered.clone()
     payload.push("\n\n")
     payload.push(original)
@@ -155,14 +156,12 @@ pub fn writeDraft(messagePath: str, rendered: str, original: str, mut ctx: RunCo
             randomSuffix()
         }
         let sibling = "$messagePath.ai-commit.$suffix"
-        ctx.sibling = sibling.clone()
-        setSibling(sibling)
+        register(sibling)
+        defer register("")
         let fd = try {
             std.sys.Fs.open_mode_os(std.path.OsPath.from_str(sibling), std.sys.OpenHow.CreateNew, 420)?
         } catch {
             std.sys.IoError { kind, .. } => {
-                ctx.sibling = ""
-                clearSibling()
                 if kind is .Exists {
                     continue(attempt + 1)
                 }
@@ -176,8 +175,6 @@ pub fn writeDraft(messagePath: str, rendered: str, original: str, mut ctx: RunCo
         }
         if !chmodded {
             let _discard = discardSibling(sibling)
-            ctx.sibling = ""
-            clearSibling()
             return WriteOutcome { ok: false, error: "could not chmod sibling for '$messagePath'" }
         }
         let writtenOk = try { std.sys.Fs.write_all(fd, payloadBytes.view_of())?; true } catch {
@@ -185,8 +182,6 @@ pub fn writeDraft(messagePath: str, rendered: str, original: str, mut ctx: RunCo
         }
         if !writtenOk {
             let _discard = discardSibling(sibling)
-            ctx.sibling = ""
-            clearSibling()
             return WriteOutcome { ok: false, error: "could not write sibling for '$messagePath'" }
         }
         let renamed = try { std.sys.Fs.rename(sibling, messagePath)?; true } catch {
@@ -194,12 +189,8 @@ pub fn writeDraft(messagePath: str, rendered: str, original: str, mut ctx: RunCo
         }
         if !renamed {
             let _discard = discardSibling(sibling)
-            ctx.sibling = ""
-            clearSibling()
             return WriteOutcome { ok: false, error: "could not rename sibling over '$messagePath'" }
         }
-        ctx.sibling = ""
-        clearSibling()
         break WriteOutcome { ok: true, error: "" }
     }
 }
