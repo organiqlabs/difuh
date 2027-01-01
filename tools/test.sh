@@ -27,6 +27,18 @@ echo "== generated blocks (deny-list, knobs) =="
 sh tools/generate-excludes.sh --check
 sh tools/generate-knobs.sh --check
 
+echo "== failure honesty (no swallowed results) =="
+if grep -rnE 'let _discard =|let _removed =' src/; then
+  echo "test: swallowed cleanup result; propagate it (discardAndFail in src/message.blood, break removed in isWritableDir)" >&2
+  exit 1
+fi
+TEST_SETUP_SWALLOW="$(find src -name '*_tests.blood' -exec grep -nF 'std.Malformed { .. } => return' {} + || true)"
+if [ -n "$TEST_SETUP_SWALLOW" ]; then
+  printf '%s\n' "$TEST_SETUP_SWALLOW"
+  echo "test: test setup failure swallowed; propagate Malformed with ? so the test fails instead of passing vacuously" >&2
+  exit 1
+fi
+
 echo "== version literals =="
 sh tools/check-version.sh
 sh tools/bump-release.sh --check

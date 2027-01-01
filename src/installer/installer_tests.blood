@@ -194,13 +194,11 @@ test "claim and release global hooksPath against a sandboxed git config" {
         defer std.r#test.TempDir.close_quiet(move t)
         let home = t.path()
         let base = std.sys.Env.snapshot()
-        let env = try {
-            std.sys.EnvMap.set(move std.sys.EnvMap.set(move std.sys.EnvMap.set(move base, "HOME", home)?, "XDG_CONFIG_HOME", "$home/.config")?, "GIT_CONFIG_GLOBAL", "$home/gitconfig")?
-        } catch {
-            std.Malformed { .. } => return,
-        }
+        let env = std.sys.EnvMap.set(move std.sys.EnvMap.set(move std.sys.EnvMap.set(move base, "HOME", home)?, "XDG_CONFIG_HOME", "$home/.config")?, "GIT_CONFIG_GLOBAL", "$home/gitconfig")?
         let ctx = InstallerCtx { env: env.clone() }
-        let hd = match globalHooksDir(ctx) {
+        let hdFound = globalHooksDir(ctx)
+        assert hdFound is .Some(_)
+        let hd = match hdFound {
             .Some(v) => v,
             .None => return,
         }
@@ -231,13 +229,11 @@ test "releaseGlobalHooksPath is not-managed for an unclaimed path" {
         defer std.r#test.TempDir.close_quiet(move t)
         let home = t.path()
         let base = std.sys.Env.snapshot()
-        let env = try {
-            std.sys.EnvMap.set(move std.sys.EnvMap.set(move std.sys.EnvMap.set(move base, "HOME", home)?, "XDG_CONFIG_HOME", "$home/.config")?, "GIT_CONFIG_GLOBAL", "$home/gitconfig")?
-        } catch {
-            std.Malformed { .. } => return,
-        }
+        let env = std.sys.EnvMap.set(move std.sys.EnvMap.set(move std.sys.EnvMap.set(move base, "HOME", home)?, "XDG_CONFIG_HOME", "$home/.config")?, "GIT_CONFIG_GLOBAL", "$home/gitconfig")?
         let ctx = InstallerCtx { env: env.clone() }
-        let hd = match globalHooksDir(ctx) {
+        let hdFound = globalHooksDir(ctx)
+        assert hdFound is .Some(_)
+        let hd = match hdFound {
             .Some(v) => v,
             .None => return,
         }

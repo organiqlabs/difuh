@@ -58,10 +58,10 @@ pub fn isWritableDir(path: str) -> bool needs { std.sys.Fs, std.sys.Process, std
                 }
             }
             std.sys.Fs.close_quiet(move fd)
-            let _removed = try { std.sys.Fs.remove(probe)?; true } catch {
+            let removed = try { std.sys.Fs.remove(probe)?; true } catch {
                 std.sys.IoError { .. } => false,
             }
-            break true
+            break removed
         }
     } else {
         false
@@ -117,15 +117,26 @@ pub fn randomSuffix() -> str needs { std.sys.Random, std.sys.Clock, std.sys.Proc
 }
 
 fn discardSibling(path: str) -> bool needs { std.sys.Fs } {
-    let _removed = try { std.sys.Fs.remove(path)?; true } catch {
+    let removed = try { std.sys.Fs.remove(path)?; true } catch {
         std.sys.IoError { .. } => false,
     }
-    true
+    removed
 }
 
 pub struct WriteOutcome {
     pub ok: bool,
     pub error: str,
+}
+
+/// Failure outcome for a writeDraft step: the sibling discard is attempted
+/// and reported in the error text when it fails, so a cleanup failure can
+/// never pass silently.
+fn discardAndFail(sibling: str, error: str) -> WriteOutcome needs { std.sys.Fs } {
+    if discardSibling(sibling) {
+        WriteOutcome { ok: false, error: error.clone() }
+    } else {
+        WriteOutcome { ok: false, error: "$error; also could not remove '$sibling'" }
+    }
 }
 
 /// `mktemp <file>.ai-commit.XXXXXX` + chmod 0644 + write + rename.
@@ -165,8 +176,7 @@ pub fn writeDraft(messagePath: str, rendered: str, original: str, suffixes: Vec<
                 if kind is .Exists {
                     continue(attempt + 1)
                 }
-                let _discard = discardSibling(sibling)
-                return WriteOutcome { ok: false, error: "could not create sibling for '$messagePath'" }
+                return discardAndFail(sibling, "could not create sibling for '$messagePath'")
             }
         }
         defer std.sys.Fs.close_quiet(move fd)
@@ -174,22 +184,19 @@ pub fn writeDraft(messagePath: str, rendered: str, original: str, suffixes: Vec<
             std.os.Errno { .. } => false,
         }
         if !chmodded {
-            let _discard = discardSibling(sibling)
-            return WriteOutcome { ok: false, error: "could not chmod sibling for '$messagePath'" }
+            return discardAndFail(sibling, "could not chmod sibling for '$messagePath'")
         }
         let writtenOk = try { std.sys.Fs.write_all(fd, payloadBytes.view_of())?; true } catch {
             std.sys.IoError { .. } => false,
         }
         if !writtenOk {
-            let _discard = discardSibling(sibling)
-            return WriteOutcome { ok: false, error: "could not write sibling for '$messagePath'" }
+            return discardAndFail(sibling, "could not write sibling for '$messagePath'")
         }
         let renamed = try { std.sys.Fs.rename(sibling, messagePath)?; true } catch {
             std.sys.IoError { .. } => false,
         }
         if !renamed {
-            let _discard = discardSibling(sibling)
-            return WriteOutcome { ok: false, error: "could not rename sibling over '$messagePath'" }
+            return discardAndFail(sibling, "could not rename sibling over '$messagePath'")
         }
         break WriteOutcome { ok: true, error: "" }
     }
