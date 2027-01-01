@@ -205,7 +205,7 @@ pub fn main() -> u8 {
         let snapshot = std.sys.Env.snapshot()
         let permissive = envGet(snapshot, "GEMINI_API_URL") is .Some(_)
         let cfg = http.ClientFetchConfig { allow_http: permissive, allow_private_ips: permissive }
-        provide { http.ClientFetch(cfg), http.DnsLookup, std.os.Libc, quad.QuadTrap } {
+        provide { tls.Unaudited, http.ClientFetch(cfg), http.DnsLookup, std.os.Libc, quad.QuadTrap } {
             try { hookRun(snapshot)? } catch {
                 std.sys.IoError { .. } => {
                     std.sys.Stdio.eprintln("quad: skipping")

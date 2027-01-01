@@ -475,7 +475,7 @@ pub fn main() -> u8 {
         let permissive = std.sys.EnvMap.get(snapshot, "QUAD_RAW_URL") is .Some(_) ||
             std.sys.EnvMap.get(snapshot, "QUAD_RAW") is .Some(_)
         let cfg = http.ClientFetchConfig { allow_http: permissive, allow_private_ips: permissive }
-        provide { http.ClientFetch(cfg), http.DnsLookup, std.os.Libc } {
+        provide { tls.Unaudited, http.ClientFetch(cfg), http.DnsLookup, std.os.Libc } {
             run(std.os.args(), snapshot)
         }
     }

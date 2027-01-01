@@ -53,7 +53,7 @@ tests consume it.
 
 On a platform with no published binary, the bootstrap exits with a clear
 error. Build from source instead: clone the repo, install the Blood toolchain
-(Clang 16+ required), run `sh tools/build.sh`, then run the built
+(Clang 16+ required; 18+ on non-Windows arm64, Apple Clang 17+ on macOS), run `sh tools/build.sh`, then run the built
 `./installer-<platform>` (or `sh tools/install.sh` from the checkout, which
 builds it for you when the prebuilt binary is absent).
 
@@ -237,7 +237,7 @@ default); pass args after the script for a narrower scope, e.g.
 remains the way to install without a checkout.
 
 Deps: **Blood** (toolchain matching `package.blood`; `blood` on `PATH`) and
-**Clang 16+** (`$BLOOD_CC`) for builds; `git` at commit/install time; `curl`
+**Clang 16+** (`$BLOOD_CC`; 18+ for non-Windows arm64 targets) for builds; `git` at commit/install time; `curl`
 and `sha256sum` (or `shasum`) for the piped bootstrap; POSIX `sh` for the
 bootstrap and gate scripts. The hook and installer are single native,
 self-contained binaries — no runtime dependencies beyond the OS. The API key

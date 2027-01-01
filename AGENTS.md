@@ -157,7 +157,8 @@ native Blood binaries, the bootstrap and gates are POSIX sh.
   `sh tools/generate-knobs.sh --check` (part of `sh tools/test.sh`) fails on
   a stale block. Edit the Blood constants, never the generated blocks.
 - Deps: POSIX `sh` for the bootstrap/gates, **Blood** (see `package.blood`
-  for the pinned dependency set) and **Clang 16+** for builds. The hook and
+  for the pinned dependency set) and **Clang 16+** (18+ for non-Windows
+  arm64 targets) for builds. The hook and
   installer are single native binaries; the hook only shells out to git. The
   bootstrap needs `curl`, `git`, `awk` and `sha256sum`/`shasum` for piped
   installs; a checkout only needs `git` (plus Blood to rebuild).
