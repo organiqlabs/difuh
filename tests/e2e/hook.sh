@@ -2,8 +2,8 @@
 # E2E: the native hook binary against the Blood stub server (no network).
 set -u
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
-HOOK="${QUAD_HOOK_BIN:?QUAD_HOOK_BIN not set}"
-STUB="${QUAD_STUB_BIN:?QUAD_STUB_BIN not set}"
+HOOK="${DIFUH_HOOK_BIN:?DIFUH_HOOK_BIN not set}"
+STUB="${DIFUH_STUB_BIN:?DIFUH_STUB_BIN not set}"
 
 TMPD="$(mktemp -d)"
 STUB_PID=""

@@ -17,7 +17,7 @@ dist/
 # overbroad by design (hides any *.ai-commit.*), so keep it.
 *.ai-commit.*
 
-# quad installer artifacts: backups of a pre-existing unmanaged hook, and
+# difuh installer artifacts: backups of a pre-existing unmanaged hook, and
 # uninstalled copies. Same dir as the hook file, which is inside the worktree
 # only when a repo sets hooksPath inside it.
 prepare-commit-msg.bak.*

@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 /// A post-processed draft: untouched subject line plus rendered message.
 pub struct Draft {

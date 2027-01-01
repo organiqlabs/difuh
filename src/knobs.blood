@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 // Canonical knob constants and environment validation for the hook.
 // The documentation generators mirror these values; change them here only.

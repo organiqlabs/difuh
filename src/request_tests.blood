@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 fn fixtureKnobs() -> Knobs {
     let r = resolveKnobs(std.sys.EnvMap.empty())

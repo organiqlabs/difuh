@@ -1,4 +1,4 @@
-namespace quad.tools.bump_release
+namespace difuh.tools.bump_release
 
 // One-command release bump / fork retarget.
 //
@@ -90,9 +90,9 @@ fn parseArgs(argv: Vec<str>) -> Result<Opts, u8> needs { std.sys.Stdio } {
 }
 
 fn currentTag(root: str) -> Result<str, u8> needs { std.sys.Host } {
-    let printed = quad.tools.shared.runCapture("bash", ["install.sh", "--print-tag"], root, .None)
-    let tag = quad.stripTrailingNewlines(printed.stdout)
-    if printed.code != .Some(0u64) || !quad.tools.shared.isVersionTag(tag) {
+    let printed = difuh.tools.shared.runCapture("bash", ["install.sh", "--print-tag"], root, .None)
+    let tag = difuh.stripTrailingNewlines(printed.stdout)
+    if printed.code != .Some(0u64) || !difuh.tools.shared.isVersionTag(tag) {
         return .Err(die("install.sh --print-tag did not return a vX.Y.Z tag", 1))
     }
     .Ok(tag.clone())
@@ -101,7 +101,7 @@ fn currentTag(root: str) -> Result<str, u8> needs { std.sys.Host } {
 fn currentRepo(installText: str) -> Result<str, u8> needs { std.sys.Stdio } {
     match quotedAfter(installText, "ORG_REPO=\"") {
         .Some(repo) => {
-            if quad.tools.shared.isRepo(repo) {
+            if difuh.tools.shared.isRepo(repo) {
                 .Ok(repo.clone())
             } else {
                 .Err(die("install.sh: ORG_REPO assignment not found", 1))
@@ -298,28 +298,28 @@ fn run() -> u8 needs { std.sys.Host } {
         return die("--tag is required unless --check\n$USAGE", 2)
     }
     if opts.tag is .Some(t) {
-        if !quad.tools.shared.isVersionTag(t) {
+        if !difuh.tools.shared.isVersionTag(t) {
             return die("invalid --tag '$t' (expected vX.Y.Z)", 2)
         }
     }
     if opts.repo is .Some(r) {
-        if !quad.tools.shared.isRepo(r) {
+        if !difuh.tools.shared.isRepo(r) {
             return die("invalid --repo '$r' (expected owner/name)", 2)
         }
     }
-    let root = match quad.tools.shared.findRoot() {
+    let root = match difuh.tools.shared.findRoot() {
         .Some(r) => r,
-        .None => return die("package.blood not found (run from a quad checkout)", 1),
+        .None => return die("package.blood not found (run from a difuh checkout)", 1),
     }
     let files: Vec<str> = Vec.new()
-    for f in quad.tools.shared.RELEASE_FILES {
+    for f in difuh.tools.shared.RELEASE_FILES {
         files.push(f.clone())
     }
     let texts: Vec<(str, str)> = Vec.new()
     for file in files.clone() {
-        match quad.tools.shared.readTextOrNone("$root/$file") {
+        match difuh.tools.shared.readTextOrNone("$root/$file") {
             .Some(t) => texts.push((file.clone(), t.clone())),
-            .None => return die("$file: cannot read (run from a quad checkout)", 1),
+            .None => return die("$file: cannot read (run from a difuh checkout)", 1),
         }
     }
     let installText = texts[0].1.clone()
@@ -360,7 +360,7 @@ fn run() -> u8 needs { std.sys.Host } {
         return 0
     }
     for (file, text) in rewritten.clone() {
-        if !quad.tools.shared.writeText("$root/$file", text) {
+        if !difuh.tools.shared.writeText("$root/$file", text) {
             return die("$file: cannot write", 1)
         }
     }
@@ -369,7 +369,7 @@ fn run() -> u8 needs { std.sys.Host } {
         std.sys.Stdio.eprintln("bump-release: --skip-build given; binaries/checksums not regenerated")
         return 0
     }
-    let build = quad.tools.shared.runCapture("bash", ["tools/build.sh"], root, .None)
+    let build = difuh.tools.shared.runCapture("bash", ["tools/build.sh"], root, .None)
     if build.code != .Some(0u64) {
         if !build.stdout.is_empty() {
             std.sys.Stdio.eprintln(build.stdout)
@@ -379,7 +379,7 @@ fn run() -> u8 needs { std.sys.Host } {
         }
         return die("build failed after rewriting literals; fix and re-run `bash tools/build.sh && bash tools/checksums.sh`", 1)
     }
-    let sums = quad.tools.shared.runCapture("bash", ["tools/checksums.sh"], root, .None)
+    let sums = difuh.tools.shared.runCapture("bash", ["tools/checksums.sh"], root, .None)
     if sums.code != .Some(0u64) {
         return die("checksums regeneration failed; re-run `bash tools/checksums.sh`", 1)
     }

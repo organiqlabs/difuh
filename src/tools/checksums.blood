@@ -1,4 +1,4 @@
-namespace quad.tools.checksums
+namespace difuh.tools.checksums
 
 // Regenerate checksums.txt: sha256 of the published artifacts plus
 // install.sh, in deterministic order. `--check` instead verifies the file.
@@ -35,7 +35,7 @@ pub fn artifactNames(root: str) -> Vec<str> needs { std.sys.Fs } {
 pub fn artifactLines(root: str) -> Vec<str> needs { std.sys.Fs } {
     let lines: Vec<str> = Vec.new()
     for name in artifactNames(root) {
-        match quad.installer.sha256File("$root/$name") {
+        match difuh.installer.sha256File("$root/$name") {
             .Some(hash) => lines.push("$hash  $name"),
             .None => {}
         }
@@ -54,10 +54,10 @@ fn run() -> u8 needs { std.sys.Host } {
             return 2
         }
     }
-    let root = match quad.tools.shared.findRoot() {
+    let root = match difuh.tools.shared.findRoot() {
         .Some(r) => r,
         .None => {
-            toolErr("package.blood not found; run from a quad checkout")
+            toolErr("package.blood not found; run from a difuh checkout")
             return 1
         }
     }
@@ -65,7 +65,7 @@ fn run() -> u8 needs { std.sys.Host } {
     let content = "${std.text.join(lines, "\n")}\n"
     let sumsPath = "$root/checksums.txt"
     if check {
-        let existing = match quad.tools.shared.readTextOrNone(sumsPath) {
+        let existing = match difuh.tools.shared.readTextOrNone(sumsPath) {
             .Some(t) => t,
             .None => {
                 toolErr("cannot read $sumsPath")
@@ -97,7 +97,7 @@ fn run() -> u8 needs { std.sys.Host } {
         }
         return 1
     }
-    if !quad.tools.shared.writeText(sumsPath, content) {
+    if !difuh.tools.shared.writeText(sumsPath, content) {
         toolErr("cannot write $sumsPath")
         return 1
     }

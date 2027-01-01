@@ -1,4 +1,4 @@
-/* SIGINT/SIGTERM traps for the quad hook.
+/* SIGINT/SIGTERM traps for the difuh hook.
  *
  * The handler is async-signal-safe only: it unlinks the half-written draft
  * sibling named by the process-global below (if any) and _exit()s with the
@@ -10,37 +10,37 @@
 #include <string.h>
 #include <unistd.h>
 
-static char quad_sib[4096];
+static char difuh_sib[4096];
 
-static void quad_handler(int sig) {
-    if (quad_sib[0] != '\0') {
-        unlink(quad_sib);
+static void difuh_handler(int sig) {
+    if (difuh_sib[0] != '\0') {
+        unlink(difuh_sib);
     }
     _exit(sig == SIGTERM ? 143 : 130);
 }
 
-void quad_set_sibling(const char *p) {
+void difuh_set_sibling(const char *p) {
     size_t n;
     if (p == NULL) {
-        quad_sib[0] = '\0';
+        difuh_sib[0] = '\0';
         return;
     }
     n = strlen(p);
-    if (n >= sizeof(quad_sib)) {
-        n = sizeof(quad_sib) - 1;
+    if (n >= sizeof(difuh_sib)) {
+        n = sizeof(difuh_sib) - 1;
     }
-    memcpy(quad_sib, p, n);
-    quad_sib[n] = '\0';
+    memcpy(difuh_sib, p, n);
+    difuh_sib[n] = '\0';
 }
 
-void quad_clear_sibling(void) {
-    quad_sib[0] = '\0';
+void difuh_clear_sibling(void) {
+    difuh_sib[0] = '\0';
 }
 
-void quad_trap_install(void) {
+void difuh_trap_install(void) {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = quad_handler;
+    sa.sa_handler = difuh_handler;
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = 0;
     sigaction(SIGINT, &sa, NULL);

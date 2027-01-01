@@ -1,4 +1,4 @@
-namespace quad.tools.generate_knobs
+namespace difuh.tools.generate_knobs
 
 // Regenerate the knob documentation blocks from the hook constants.
 // The Blood constants are the only source of truth; never hand-edit a block.
@@ -9,20 +9,20 @@ fn toolErr(message: str) needs { std.sys.Stdio } {
 
 fn knobValues() -> Vec<(str, str)> {
     [
-        ("MODEL", quad.DEFAULT_MODEL.clone()),
-        ("TOKENS", "${quad.DEFAULT_MAX_INPUT_TOKENS}"),
-        ("TIMEOUT", "${quad.DEFAULT_TIMEOUT}"),
-        ("BODY_WIDTH", "${quad.BODY_WRAP_WIDTH}"),
-        ("SUBJECT_WIDTH", "${quad.SUBJECT_WRAP_WIDTH}"),
-        ("CHARS", "${quad.CHARS_PER_TOKEN}"),
-        ("OVERHEAD", "${quad.PROMPT_OVERHEAD_CHARS}"),
-        ("FLOOR", "${quad.MIN_DIFF_CHARS}"),
-        ("CAP", "${quad.deriveDiffCap(quad.DEFAULT_MAX_INPUT_TOKENS)}"),
-        ("D_TOKENS", "${quad.MAX_DIGITS_TOKENS}"),
-        ("D_DIFF", "${quad.MAX_DIGITS_DIFF}"),
-        ("D_TIMEOUT", "${quad.MAX_DIGITS_TIMEOUT}"),
-        ("STAT_BYTES", "${quad.STAT_CAP_BYTES}"),
-        ("RESPONSE_MIB", "${quad.MAX_RESPONSE_BYTES / 1048576}"),
+        ("MODEL", difuh.DEFAULT_MODEL.clone()),
+        ("TOKENS", "${difuh.DEFAULT_MAX_INPUT_TOKENS}"),
+        ("TIMEOUT", "${difuh.DEFAULT_TIMEOUT}"),
+        ("BODY_WIDTH", "${difuh.BODY_WRAP_WIDTH}"),
+        ("SUBJECT_WIDTH", "${difuh.SUBJECT_WRAP_WIDTH}"),
+        ("CHARS", "${difuh.CHARS_PER_TOKEN}"),
+        ("OVERHEAD", "${difuh.PROMPT_OVERHEAD_CHARS}"),
+        ("FLOOR", "${difuh.MIN_DIFF_CHARS}"),
+        ("CAP", "${difuh.deriveDiffCap(difuh.DEFAULT_MAX_INPUT_TOKENS)}"),
+        ("D_TOKENS", "${difuh.MAX_DIGITS_TOKENS}"),
+        ("D_DIFF", "${difuh.MAX_DIGITS_DIFF}"),
+        ("D_TIMEOUT", "${difuh.MAX_DIGITS_TIMEOUT}"),
+        ("STAT_BYTES", "${difuh.STAT_CAP_BYTES}"),
+        ("RESPONSE_MIB", "${difuh.MAX_RESPONSE_BYTES / 1048576}"),
     ]
 }
 
@@ -160,10 +160,10 @@ fn run() -> u8 needs { std.sys.Host } {
             return 2
         }
     }
-    let root = match quad.tools.shared.findRoot() {
+    let root = match difuh.tools.shared.findRoot() {
         .Some(r) => r,
         .None => {
-            toolErr("package.blood not found; run from a quad checkout")
+            toolErr("package.blood not found; run from a difuh checkout")
             return 1
         }
     }
@@ -183,19 +183,19 @@ fn run() -> u8 needs { std.sys.Host } {
         }
     }
     let targets: Vec<(Target, str)> = [
-        (Target { path: "$root/README.md", begin: quad.KNOBS_BEGIN.clone(), end: quad.KNOBS_END.clone() }, readmePayload.clone()),
+        (Target { path: "$root/README.md", begin: difuh.KNOBS_BEGIN.clone(), end: difuh.KNOBS_END.clone() }, readmePayload.clone()),
         (Target { path: "$root/AGENTS.md", begin: "<!-- BEGIN GENERATED KNOB CONTRACT -->", end: "<!-- END GENERATED KNOB CONTRACT -->" }, agentsPayload.clone()),
     ]
     let failed = false
     for (target, payload) in targets {
-        let text = match quad.tools.shared.readTextOrNone(target.path) {
+        let text = match difuh.tools.shared.readTextOrNone(target.path) {
             .Some(t) => t,
             .None => {
                 toolErr("cannot read ${target.path}")
                 return 1
             }
         }
-        let out = match quad.replaceBlock(text, quad.BlockMarkers { begin: target.begin.clone(), end: target.end.clone() }, payload) {
+        let out = match difuh.replaceBlock(text, difuh.BlockMarkers { begin: target.begin.clone(), end: target.end.clone() }, payload) {
             .Ok(v) => v,
             .Err(_) => {
                 toolErr("marker not found in ${target.path}: ${target.begin}")
@@ -208,7 +208,7 @@ fn run() -> u8 needs { std.sys.Host } {
                 failed = true
             }
         } else {
-            if !quad.tools.shared.writeText(target.path, out) {
+            if !difuh.tools.shared.writeText(target.path, out) {
                 toolErr("cannot write ${target.path}")
                 return 1
             }

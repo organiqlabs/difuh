@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 fn testEnv(pairs: [(str, str)]) -> std.sys.EnvMap fails { std.Malformed } {
     std.sys.EnvMap.from(pairs.clone())?

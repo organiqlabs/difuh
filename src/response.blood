@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 /// Transport outcome: ok with the decoded body text, or an error string.
 pub struct TransportResult {

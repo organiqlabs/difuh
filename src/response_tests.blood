@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 test "control characters are stripped and tabs become spaces" {
     assert stripControls("a\tb") == "a b"

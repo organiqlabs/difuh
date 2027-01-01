@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 fn draftEnv() -> std.sys.EnvMap fails { std.Malformed } {
     std.sys.EnvMap.from([("GEMINI_API_KEY", "test-key")])?
@@ -46,7 +46,7 @@ test "draftMessage returns the post-processed draft for a staged change" {
             200,
             "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"feat: real repo draft\"}]}}]}",
         )
-        let t = std.r#test.TempDir.with_prefix("quad-draft-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-draft-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let repo = t.path()
         let _r1 = runGit(["init", "-q"], repo, .None)
@@ -67,7 +67,7 @@ test "draftMessage returns the post-processed draft for a staged change" {
 
 test "draftMessage returns None without an API key" {
     provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
-        let t = std.r#test.TempDir.with_prefix("quad-draft-nokey-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-draft-nokey-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let repo = t.path()
         let _r1 = runGit(["init", "-q"], repo, .None)

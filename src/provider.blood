@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 // Provider adapter seam. The provider-agnostic core (diff collection, prompt
 // assembly, post-processing) talks to an endpoint only through these shapes;

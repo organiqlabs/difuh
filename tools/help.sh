@@ -1,7 +1,7 @@
 #!/bin/sh
 # Print the gate/install entry points (tools/*.sh scripts).
 cat <<'EOF'
-quad commands (tools/*.sh scripts are the single source of truth):
+difuh commands (tools/*.sh scripts are the single source of truth):
 
   sh tools/test.sh                  run every local gate
   sh tools/build.sh                 build hook + installer binaries for this platform

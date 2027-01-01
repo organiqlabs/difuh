@@ -18,8 +18,8 @@ if [ $# -gt 0 ]; then
 fi
 
 # shellcheck disable=SC2086
-blood build quad.main $TARGET_ARGS -o "prepare-commit-msg-$SUFFIX"
+blood build difuh.main $TARGET_ARGS -o "prepare-commit-msg-$SUFFIX"
 # shellcheck disable=SC2086
-blood build quad.installer.main $TARGET_ARGS -o "installer-$SUFFIX"
+blood build difuh.installer.main $TARGET_ARGS -o "installer-$SUFFIX"
 chmod 0755 "prepare-commit-msg-$SUFFIX" "installer-$SUFFIX"
 printf 'built prepare-commit-msg-%s and installer-%s\n' "$SUFFIX" "$SUFFIX"

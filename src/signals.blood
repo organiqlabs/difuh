@@ -1,30 +1,30 @@
-namespace quad
+namespace difuh
 
 /// Native SIGINT/SIGTERM traps (see native/trap.c). The C handler unlinks the
 /// registered draft sibling (if any) and _exit()s 130/143, mirroring the
 /// reference hook's process.on handlers. Only the hook main installs them.
-extern service QuadTrap {
-    fn install() = "quad_trap_install";
-    fn set_sibling(p: std.ffi.CStr) = "quad_set_sibling";
-    fn clear_sibling() = "quad_clear_sibling";
+extern service DifuhTrap {
+    fn install() = "difuh_trap_install";
+    fn set_sibling(p: std.ffi.CStr) = "difuh_set_sibling";
+    fn clear_sibling() = "difuh_clear_sibling";
 }
 
 /// Register `path` as the sibling the signal handler must unlink.
-pub fn setSibling(path: str) needs { quad.QuadTrap } {
+pub fn setSibling(path: str) needs { difuh.DifuhTrap } {
     provide { std.mem.Arena } {
         let cs = try { std.ffi.CStr.from_str(path)? } catch {
             std.Malformed { .. } => return,
         }
-        QuadTrap.set_sibling(cs)
+        DifuhTrap.set_sibling(cs)
     }
 }
 
 /// Clear the registered sibling (the write completed or was discarded).
-pub fn clearSibling() needs { quad.QuadTrap } {
-    QuadTrap.clear_sibling()
+pub fn clearSibling() needs { difuh.DifuhTrap } {
+    DifuhTrap.clear_sibling()
 }
 
 /// Install the INT/TERM traps. Any abort exits with the conventional status.
-pub fn installSignalTraps() needs { quad.QuadTrap } {
-    QuadTrap.install()
+pub fn installSignalTraps() needs { difuh.DifuhTrap } {
+    DifuhTrap.install()
 }

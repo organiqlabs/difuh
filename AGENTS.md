@@ -17,7 +17,7 @@ every published binary present; regenerate after any edit to any of them with
 `.specify/extensions/pomona/tasks.md` queue — local state, not shipped. Git
 repo, branch `main`; no CI — every gate is a `tools/*.sh` script.
 
-This repo is published as `organiqlabs/quad` — `install.sh` downloads the
+This repo is published as `organiqlabs/difuh` — `install.sh` downloads the
 release tag defined by `TAG` in `install.sh`, not the worktree. See
 `RELEASING.md` for the release procedure; `TAG` is the single source of truth
 and `sh tools/check-version.sh` verifies the release-bearing files
@@ -175,7 +175,7 @@ native Blood binaries, the bootstrap and gates are POSIX sh.
   `bump-release --check`), a checksum verification, a bundle-drift check
   (rebuild both published binaries for this platform into a scratch dir and
   byte-compare), and the e2e suites in `tests/e2e/` (built binaries against
-  the Blood stub server `quad.stubserver.main`; no network). The unit suites
+  the Blood stub server `difuh.stubserver.main`; no network). The unit suites
   use `http.Client.Stub` for the draft API and sandboxed temp git repos, so
   they never touch the network, the real home, or global config.
 
@@ -192,5 +192,5 @@ in the same change instead of re-stating the rule.
 | Published binaries and `checksums.txt` match `src/` | bundle-drift byte-compare + `checksums --check` in `sh tools/test.sh` |
 | After rebuilding, the installed dogfood hook is refreshed to the published binary | conditional `check-installed-hook` step in `sh tools/test.sh` (runs iff a hook is installed at the hooksPath-resolved path) |
 | Blood toolchain pin and `package.lock` refs match (`source: .Blood` locks to the compiler's tag) | `toolchain:` pin in `package.blood`; checker rejects lock refs that exceed the manifest edge |
-| One child-env serializer and one env carrier in installer/tools: `quad.envEntries` in `src/git.blood` builds every child env; `InstallerCtx.env` is the only environment `run()` reads | type-enforced: `run()` takes no env parameter, and the duplicate builders in `hooks_path.blood`/`tools/shared.blood` are deleted |
+| One child-env serializer and one env carrier in installer/tools: `difuh.envEntries` in `src/git.blood` builds every child env; `InstallerCtx.env` is the only environment `run()` reads | type-enforced: `run()` takes no env parameter, and the duplicate builders in `hooks_path.blood`/`tools/shared.blood` are deleted |
 | Failures are not swallowed: cleanup results propagate into the reported error, unreadable directories warn, and test setup failures fail the test | grep gate in `sh tools/test.sh` bans `let _discard =` / `let _removed =` under `src/` and `Malformed => return` in `*_tests.blood` files (production guards returning a value stay legal); `discardAndFail` in `src/message.blood` carries the honest result |

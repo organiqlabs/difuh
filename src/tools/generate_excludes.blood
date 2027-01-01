@@ -1,4 +1,4 @@
-namespace quad.tools.generate_excludes
+namespace difuh.tools.generate_excludes
 
 // Regenerate every copy of the staged-diff deny-list from
 // secret-excludes.registry. Run `bash tools/generate-excludes.sh`;
@@ -9,16 +9,16 @@ fn toolErr(message: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("generate-excludes: $message")
 }
 
-fn hookPayload(entries: Vec<quad.ExcludeEntry>) -> str {
+fn hookPayload(entries: Vec<difuh.ExcludeEntry>) -> str {
     let out: str = "// BEGIN GENERATED EXCLUDES\npub const EXCLUDES: [str; ${entries.len()}] = [\n"
     for e in entries {
-        out.push("    \"${quad.toGitPathspec(e.glob)}\",\n")
+        out.push("    \"${difuh.toGitPathspec(e.glob)}\",\n")
     }
     out.push("]\n// END GENERATED EXCLUDES")
     out
 }
 
-fn sentinelPayload(registry: quad.Registry) -> str {
+fn sentinelPayload(registry: difuh.Registry) -> str {
     let out: str = "// BEGIN GENERATED SENTINELS\npub const SENTINELS: [(str, str); ${registry.sentinels.len()}] = [\n"
     for s in registry.sentinels.clone() {
         out.push("    (\"${s.path}\", \"${s.token}\"),\n")
@@ -46,22 +46,22 @@ fn run() -> u8 needs { std.sys.Host } {
             return 2
         }
     }
-    let root = match quad.tools.shared.findRoot() {
+    let root = match difuh.tools.shared.findRoot() {
         .Some(r) => r,
         .None => {
-            toolErr("package.blood not found; run from a quad checkout")
+            toolErr("package.blood not found; run from a difuh checkout")
             return 1
         }
     }
     let regPath = "$root/secret-excludes.registry"
-    let regText = match quad.tools.shared.readTextOrNone(regPath) {
+    let regText = match difuh.tools.shared.readTextOrNone(regPath) {
         .Some(t) => t,
         .None => {
             toolErr("cannot read $regPath")
             return 1
         }
     }
-    let registry = match quad.parseRegistry(regText) {
+    let registry = match difuh.parseRegistry(regText) {
         .Ok(r) => r,
         .Err(e) => {
             toolErr(e.msg)
@@ -89,22 +89,22 @@ fn run() -> u8 needs { std.sys.Host } {
         },
         Target {
             path: "$root/README.md",
-            begin: quad.DENY_BEGIN.clone(),
-            end: quad.DENY_END.clone(),
+            begin: difuh.DENY_BEGIN.clone(),
+            end: difuh.DENY_END.clone(),
             marked: false,
-            payload: quad.renderDenyList(registry.entries, ""),
+            payload: difuh.renderDenyList(registry.entries, ""),
         },
         Target {
             path: "$root/AGENTS.md",
-            begin: quad.DENY_BEGIN.clone(),
-            end: quad.DENY_END.clone(),
+            begin: difuh.DENY_BEGIN.clone(),
+            end: difuh.DENY_END.clone(),
             marked: false,
-            payload: quad.renderDenyList(registry.entries, "  "),
+            payload: difuh.renderDenyList(registry.entries, "  "),
         },
     ]
     let failed = false
     for target in targets {
-        let text = match quad.tools.shared.readTextOrNone(target.path.clone()) {
+        let text = match difuh.tools.shared.readTextOrNone(target.path.clone()) {
             .Some(t) => t,
             .None => {
                 toolErr("cannot read ${target.path}")
@@ -112,9 +112,9 @@ fn run() -> u8 needs { std.sys.Host } {
             }
         }
         let replaced = if target.marked {
-            quad.replaceMarkedBlock(text, quad.BlockMarkers { begin: target.begin.clone(), end: target.end.clone() }, target.payload.clone())
+            difuh.replaceMarkedBlock(text, difuh.BlockMarkers { begin: target.begin.clone(), end: target.end.clone() }, target.payload.clone())
         } else {
-            quad.replaceBlock(text, quad.BlockMarkers { begin: target.begin.clone(), end: target.end.clone() }, target.payload.clone())
+            difuh.replaceBlock(text, difuh.BlockMarkers { begin: target.begin.clone(), end: target.end.clone() }, target.payload.clone())
         }
         let out = match replaced {
             .Ok(v) => v,
@@ -130,7 +130,7 @@ fn run() -> u8 needs { std.sys.Host } {
                 failed = true
             }
         } else {
-            if !quad.tools.shared.writeText(target.path.clone(), out) {
+            if !difuh.tools.shared.writeText(target.path.clone(), out) {
                 toolErr("cannot write ${target.path}")
                 return 1
             }

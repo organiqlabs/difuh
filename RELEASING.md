@@ -1,4 +1,4 @@
-# Releasing quad
+# Releasing difuh
 
 A release is a **tag**, not a worktree: `install.sh` downloads
 `installer-<platform>`, `prepare-commit-msg-<platform>` and `checksums.txt`
@@ -26,7 +26,7 @@ tests use that reader, so a quoting or formatting change cannot silently
 break the gate; a reader that does not return a `vX.Y.Z` tag fails the
 check.
 
-The installer consumes the tag at runtime: `install.sh` exports `QUAD_TAG`
+The installer consumes the tag at runtime: `install.sh` exports `DIFUH_TAG`
 before exec'ing the installer binary, and `rawBase()` in
 `src/installer/checksum.blood` reads the same variable. Both keep a baked
 fallback (`TAG`/`ORG_REPO` constants in `checksum.blood`) for a standalone

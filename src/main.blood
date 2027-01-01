@@ -1,6 +1,6 @@
-namespace quad
+namespace difuh
 
-// quad prepare-commit-msg hook. Never blocks a commit: every failure warns
+// difuh prepare-commit-msg hook. Never blocks a commit: every failure warns
 // on stderr and exits 0. SIGINT/SIGTERM clean up temporary files and exit
 // 130/143 via the native trap (see native/trap.c).
 //
@@ -9,7 +9,7 @@ namespace quad
 // is set, mirroring how the seam already redirects the diff and key.
 
 fn warn(message: str) needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("quad: $message")
+    std.sys.Stdio.eprintln("difuh: $message")
 }
 
 /// The hook only shells out to git; guarding a tool it never runs would be
@@ -114,7 +114,7 @@ pub fn draftMessage(env: std.sys.EnvMap, cwd: str) -> Option<Draft> needs { http
 }
 
 /// Register the sibling path with the native signal trap, or clear it on "".
-fn registerSibling(path: str) needs { quad.QuadTrap } {
+fn registerSibling(path: str) needs { difuh.DifuhTrap } {
     if path.is_empty() {
         clearSibling()
     } else {
@@ -122,7 +122,7 @@ fn registerSibling(path: str) needs { quad.QuadTrap } {
     }
 }
 
-fn hookRun(env: std.sys.EnvMap) -> u8 needs { std.sys.Host, http.Client, std.os.Libc, quad.QuadTrap } fails { std.sys.IoError } {
+fn hookRun(env: std.sys.EnvMap) -> u8 needs { std.sys.Host, http.Client, std.os.Libc, difuh.DifuhTrap } fails { std.sys.IoError } {
     let argv = std.os.args()
     let arg0 = if argv.len() > 0 { argv[0].clone() } else { "" }
     let arg1 = if argv.len() > 1 { argv[1].clone() } else { "" }
@@ -205,10 +205,10 @@ pub fn main() -> u8 {
         let snapshot = std.sys.Env.snapshot()
         let permissive = envGet(snapshot, "GEMINI_API_URL") is .Some(_)
         let cfg = http.ClientFetchConfig { allow_http: permissive, allow_private_ips: permissive }
-        provide { tls.Unaudited, http.ClientFetch(cfg), http.DnsLookup, std.os.Libc, quad.QuadTrap } {
+        provide { tls.Unaudited, http.ClientFetch(cfg), http.DnsLookup, std.os.Libc, difuh.DifuhTrap } {
             try { hookRun(snapshot)? } catch {
                 std.sys.IoError { .. } => {
-                    std.sys.Stdio.eprintln("quad: skipping")
+                    std.sys.Stdio.eprintln("difuh: skipping")
                     0
                 }
             }

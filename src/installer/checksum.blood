@@ -1,13 +1,13 @@
-namespace quad.installer
+namespace difuh.installer
 
 // Published-artifact download and sha256 verification.
 
 /// Release tag baked fallback, kept in sync with TAG in install.sh by
-/// tools/bump-release (install.sh exports QUAD_TAG at runtime).
+/// tools/bump-release (install.sh exports DIFUH_TAG at runtime).
 pub const TAG: str = "v2.0.0"
 
 /// Release repo baked fallback, kept in sync with ORG_REPO in install.sh.
-pub const ORG_REPO: str = "organiqlabs/quad"
+pub const ORG_REPO: str = "organiqlabs/difuh"
 
 pub struct DownloadError {
     pub msg: str,
@@ -17,11 +17,11 @@ pub struct DownloadError {
 /// overrides: a redirected base supplies both the checksums and the
 /// executable they verify.
 pub fn rawBase(env: std.sys.EnvMap) -> str {
-    match std.sys.EnvMap.get(env, "QUAD_RAW_URL") {
+    match std.sys.EnvMap.get(env, "DIFUH_RAW_URL") {
         .Some(v) => v,
-        .None => match std.sys.EnvMap.get(env, "QUAD_RAW") {
+        .None => match std.sys.EnvMap.get(env, "DIFUH_RAW") {
             .Some(v) => v,
-            .None => "https://raw.githubusercontent.com/$ORG_REPO/${std.sys.EnvMap.get(env, "QUAD_TAG") ?? TAG}",
+            .None => "https://raw.githubusercontent.com/$ORG_REPO/${std.sys.EnvMap.get(env, "DIFUH_TAG") ?? TAG}",
         },
     }
 }

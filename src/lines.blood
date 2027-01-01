@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 /// Split into lines the way sed sees them: a trailing newline terminates the
 /// last line; it is not a new line.

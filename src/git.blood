@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 /// Outcome of a git subprocess: ok (exit 0), the exit code when the child
 /// exited nonzero, or None status on spawn failure / death by signal.

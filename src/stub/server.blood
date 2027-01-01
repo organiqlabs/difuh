@@ -1,4 +1,4 @@
-namespace quad.stubserver
+namespace difuh.stubserver
 
 // Tiny HTTP stub for the e2e shell suites (not shipped). Modes:
 //

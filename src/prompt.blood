@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 /// Verbatim prompt assembly. Static text is never interpolated with
 /// repository content except through explicit whole-value slots.

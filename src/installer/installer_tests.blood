@@ -1,4 +1,4 @@
-namespace quad.installer
+namespace difuh.installer
 
 fn envOf(pairs: [(str, str)]) -> std.sys.EnvMap fails { std.Malformed } {
     std.sys.EnvMap.from(pairs.clone())?
@@ -65,35 +65,35 @@ test "parseArgs returns errors instead of exiting or printing" {
 
 test "prepareDestination policy table" {
     let ts = "20260101-120000-42"
-    match prepareDestination(DestinationState { exists: false, matchesPublished: false, isQuadHook: false }, false, "global", ts) {
+    match prepareDestination(DestinationState { exists: false, matchesPublished: false, isDifuhHook: false }, false, "global", ts) {
         .Proceed { backup, note } => {
             assert !backup
             assert note is .None
         }
         .Refuse { .. } => assert false,
     }
-    match prepareDestination(DestinationState { exists: true, matchesPublished: true, isQuadHook: true }, false, "global", ts) {
+    match prepareDestination(DestinationState { exists: true, matchesPublished: true, isDifuhHook: true }, false, "global", ts) {
         .Proceed { backup, note } => {
             assert !backup
             assert note == .Some("global: already at $TAG; refreshing anyway\n")
         }
         .Refuse { .. } => assert false,
     }
-    match prepareDestination(DestinationState { exists: true, matchesPublished: false, isQuadHook: true }, false, "/repo", ts) {
+    match prepareDestination(DestinationState { exists: true, matchesPublished: false, isDifuhHook: true }, false, "/repo", ts) {
         .Proceed { backup, note } => {
             assert backup
-            assert note == .Some("/repo: existing quad hook backed up to $HOOK_NAME.bak.$ts; upgrading to $TAG\n")
+            assert note == .Some("/repo: existing difuh hook backed up to $HOOK_NAME.bak.$ts; upgrading to $TAG\n")
         }
         .Refuse { .. } => assert false,
     }
-    match prepareDestination(DestinationState { exists: true, matchesPublished: false, isQuadHook: false }, true, "/repo", ts) {
+    match prepareDestination(DestinationState { exists: true, matchesPublished: false, isDifuhHook: false }, true, "/repo", ts) {
         .Proceed { backup, note } => {
             assert backup
             assert note == .Some("/repo: existing hook backed up to $HOOK_NAME.bak.$ts\n")
         }
         .Refuse { .. } => assert false,
     }
-    match prepareDestination(DestinationState { exists: true, matchesPublished: false, isQuadHook: false }, false, "global", ts) {
+    match prepareDestination(DestinationState { exists: true, matchesPublished: false, isDifuhHook: false }, false, "global", ts) {
         .Refuse { error } => assert error == "global: $HOOK_NAME checksum differs from the published $TAG hook; refusing to overwrite without --force (--force backs up first)",
         .Proceed { .. } => assert false,
     }
@@ -110,9 +110,9 @@ test "publishedSum finds the first matching filename field" {
 test "rawBase test seams" {
     let empty = envOf([])?
     assert rawBase(empty) == "https://raw.githubusercontent.com/$ORG_REPO/$TAG"
-    assert rawBase(envOf([("QUAD_TAG", "v9.9.9")])?) == "https://raw.githubusercontent.com/$ORG_REPO/v9.9.9"
-    assert rawBase(envOf([("QUAD_RAW", "http://127.0.0.1:1")])?) == "http://127.0.0.1:1"
-    assert rawBase(envOf([("QUAD_RAW_URL", "http://a"), ("QUAD_RAW", "http://b")])?) == "http://a"
+    assert rawBase(envOf([("DIFUH_TAG", "v9.9.9")])?) == "https://raw.githubusercontent.com/$ORG_REPO/v9.9.9"
+    assert rawBase(envOf([("DIFUH_RAW", "http://127.0.0.1:1")])?) == "http://127.0.0.1:1"
+    assert rawBase(envOf([("DIFUH_RAW_URL", "http://a"), ("DIFUH_RAW", "http://b")])?) == "http://a"
 }
 
 test "sha256Bytes matches the known vector" {
@@ -122,7 +122,7 @@ test "sha256Bytes matches the known vector" {
 
 test "local raw base reads and verifies artifacts from disk" {
     provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
-        let t = std.r#test.TempDir.with_prefix("quad-localraw-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-localraw-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let dir = t.path()
         std.sys.Fs.write("$dir/checksums.txt", std.bytes.of_str("deadbeef  hook.bin\n"))?
@@ -168,29 +168,35 @@ test "expandHooksPath expands home and rejects relative paths" {
     }
 }
 
-test "looksLikeQuadHook recognises managed forms only" {
+test "looksLikeDifuhHook recognises managed forms only" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("quad-looks-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-looks-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let bin = t.join("hook.bin")?
-        std.sys.Fs.write(bin, std.bytes.of_str("junk quad: GEMINI_API_KEY not set; skipping more"))?
-        assert looksLikeQuadHook(bin)
+        std.sys.Fs.write(bin, std.bytes.of_str("junk difuh: GEMINI_API_KEY not set; skipping more"))?
+        assert looksLikeDifuhHook(bin)
         let legacy = t.join("hook.js")?
-        std.sys.Fs.write(legacy, std.bytes.of_str("// quad-hook-signature: managed\ncode"))?
-        assert looksLikeQuadHook(legacy)
+        std.sys.Fs.write(legacy, std.bytes.of_str("// difuh-hook-signature: managed\ncode"))?
+        assert looksLikeDifuhHook(legacy)
         let shellForm = t.join("hook.sh")?
-        std.sys.Fs.write(shellForm, std.bytes.of_str("warn() { printf 'quad: %s\\n' \"$1\" >&2; }\n"))?
-        assert looksLikeQuadHook(shellForm)
+        std.sys.Fs.write(shellForm, std.bytes.of_str("warn() { printf 'difuh: %s\\n' \"$1\" >&2; }\n"))?
+        assert looksLikeDifuhHook(shellForm)
+        let preRebrand = t.join("pre-rebrand")?
+        std.sys.Fs.write(preRebrand, std.bytes.of_str("// quad-hook-signature: managed\ncode"))?
+        assert looksLikeDifuhHook(preRebrand)
+        let preRebrandWarn = t.join("pre-rebrand-warn")?
+        std.sys.Fs.write(preRebrandWarn, std.bytes.of_str("quad: GEMINI_API_KEY not set; skipping"))?
+        assert looksLikeDifuhHook(preRebrandWarn)
         let foreign = t.join("foreign")?
         std.sys.Fs.write(foreign, std.bytes.of_str("#!/bin/sh\necho hoosky\n"))?
-        assert !looksLikeQuadHook(foreign)
-        assert !looksLikeQuadHook(t.join("missing")?)
+        assert !looksLikeDifuhHook(foreign)
+        assert !looksLikeDifuhHook(t.join("missing")?)
     }
 }
 
 test "claim and release global hooksPath against a sandboxed git config" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("quad-claim-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-claim-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let home = t.path()
         let base = std.sys.Env.snapshot()
@@ -225,7 +231,7 @@ test "claim and release global hooksPath against a sandboxed git config" {
 
 test "releaseGlobalHooksPath is not-managed for an unclaimed path" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("quad-unmanaged-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-unmanaged-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let home = t.path()
         let base = std.sys.Env.snapshot()

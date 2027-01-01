@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 // BEGIN GENERATED SENTINELS
 pub const SENTINELS: [(str, str); 87] = [

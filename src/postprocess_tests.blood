@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 test "linesOf and emitLines round-trip sed-style lines" {
     assert linesOf("a\nb\n").len() == 2

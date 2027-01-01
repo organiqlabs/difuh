@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 test "comment-only files have no content; real lines do" {
     assert !hasContent("")
@@ -19,7 +19,7 @@ test "messageDir follows dirname semantics" {
 
 test "readable regular file and writable dir probes" {
     provide { std.sys.Host, std.os.Libc } {
-        let t = std.r#test.TempDir.with_prefix("quad-msg-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-msg-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let file = t.join("f.txt")?
         std.sys.Fs.write(file, std.bytes.of_str("x"))?
@@ -36,7 +36,7 @@ fn noopRegister(path: str) -> () {}
 
 test "formatted response is written above the comment block" {
     provide { std.sys.Host, std.os.Libc } {
-        let t = std.r#test.TempDir.with_prefix("quad-write-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-write-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let msg = t.join("COMMIT_EDITMSG")?
         let original = "# Please enter the commit message\n"
@@ -53,7 +53,7 @@ test "formatted response is written above the comment block" {
 
 test "a pre-existing file at the drawn name is left intact" {
     provide { std.sys.Host, std.os.Libc } {
-        let t = std.r#test.TempDir.with_prefix("quad-collide-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-collide-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let msg = t.join("COMMIT_EDITMSG")?
         std.sys.Fs.write(msg, std.bytes.of_str("# c\n"))?
@@ -68,7 +68,7 @@ test "a pre-existing file at the drawn name is left intact" {
 
 test "a planted symlink at the drawn name is never written through" {
     provide { std.sys.Host, std.os.Libc } {
-        let t = std.r#test.TempDir.with_prefix("quad-symlink-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-symlink-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let msg = t.join("COMMIT_EDITMSG")?
         std.sys.Fs.write(msg, std.bytes.of_str("# c\n"))?
@@ -84,7 +84,7 @@ test "a planted symlink at the drawn name is never written through" {
 
 test "exhausting name draws fails without touching the message or squatters" {
     provide { std.sys.Host, std.os.Libc } {
-        let t = std.r#test.TempDir.with_prefix("quad-exhaust-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-exhaust-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let msg = t.join("COMMIT_EDITMSG")?
         std.sys.Fs.write(msg, std.bytes.of_str("# c\n"))?

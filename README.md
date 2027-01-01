@@ -1,4 +1,4 @@
-# quad
+# difuh
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -7,7 +7,7 @@ pre-fills the commit editor. It never blocks a commit: every failure path falls
 back to the normal empty message. (Sole exception: Ctrl-C/kill aborts the commit
 — and cleans up its temp files — as any interrupt would.)
 
-quad is written in [Blood](https://github.com/anomalyco/blood). The published
+difuh is written in [Blood](https://github.com/anomalyco/blood). The published
 artifacts are native binaries — `prepare-commit-msg-<platform>` for the hook and
 `installer-<platform>` for the installer — plus the `install.sh` bootstrap and
 `checksums.txt`. There is no JavaScript runtime dependency at install or commit
@@ -25,7 +25,7 @@ x86-64-v3 or arm64 hosts, and macOS 15+ on arm64.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/organiqlabs/quad/v2.0.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/organiqlabs/difuh/v2.0.0/install.sh | bash
 ```
 
 That installs the `prepare-commit-msg` hook into your **global git hooks
@@ -57,11 +57,11 @@ error. Build from source instead: clone the repo, install the Blood toolchain
 `./installer-<platform>` (or `sh tools/install.sh` from the checkout, which
 builds it for you when the prebuilt binary is absent).
 
-Installer download overrides (test seams): `QUAD_RAW_URL` (or its legacy alias
-`QUAD_RAW`) replaces the base URL from which `install.sh` fetches
-`checksums.txt` and the installer binary; `QUAD_TAG` replaces the tag in the
-default base when the installer runs directly. `install.sh` exports `QUAD_TAG`
-and `QUAD_RAW` itself, so setting those by hand does not change a
+Installer download overrides (test seams): `DIFUH_RAW_URL` (or its legacy alias
+`DIFUH_RAW`) replaces the base URL from which `install.sh` fetches
+`checksums.txt` and the installer binary; `DIFUH_TAG` replaces the tag in the
+default base when the installer runs directly. `install.sh` exports `DIFUH_TAG`
+and `DIFUH_RAW` itself, so setting those by hand does not change a
 bootstrap-driven install. **Warning:** these variables choose the source of
 the checksums and of the executable the installer verifies and runs. They
 exist for the offline installer test suite; do not set them in production,
@@ -86,14 +86,14 @@ Prefer no curl-pipe? The manual equivalent (adjust the suffix):
 mkdir -p "$HOME/.config/git/hooks"
 [ -n "$(git config --global core.hooksPath)" ] || git config --global core.hooksPath "$HOME/.config/git/hooks"
 curl -fsSL -o "$(git config --global core.hooksPath)/prepare-commit-msg" \
-  https://raw.githubusercontent.com/organiqlabs/quad/v2.0.0/prepare-commit-msg-linux-x86_64
+  https://raw.githubusercontent.com/organiqlabs/difuh/v2.0.0/prepare-commit-msg-linux-x86_64
 chmod 0755 "$(git config --global core.hooksPath)/prepare-commit-msg"
 ```
 
 Per-repo instead of global? Swap `$(git config --global core.hooksPath)` for
 `$(git rev-parse --git-path hooks)` and skip the config line. To go back,
 `git config --global --unset core.hooksPath` restores per-repo hooks.
-`--uninstall` does that automatically when quad set the path and no other
+`--uninstall` does that automatically when difuh set the path and no other
 hooks share the directory; it never removes a `core.hooksPath` you configured
 yourself.
 

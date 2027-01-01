@@ -1,4 +1,4 @@
-namespace quad.tools.check_version
+namespace difuh.tools.check_version
 
 // Verify that install.sh's TAG is the single source of truth for the release version.
 
@@ -7,16 +7,16 @@ fn toolErr(message: str) needs { std.sys.Stdio } {
 }
 
 fn run() -> u8 needs { std.sys.Host } {
-    let root = match quad.tools.shared.findRoot() {
+    let root = match difuh.tools.shared.findRoot() {
         .Some(r) => r,
         .None => {
             toolErr("package.blood not found; run from a git clone (see RELEASING.md)")
             return 1
         }
     }
-    let printed = quad.tools.shared.runCapture("bash", ["install.sh", "--print-tag"], root, .None)
-    let tag = quad.stripTrailingNewlines(printed.stdout)
-    if printed.code != .Some(0u64) || !quad.tools.shared.isVersionTag(tag) {
+    let printed = difuh.tools.shared.runCapture("bash", ["install.sh", "--print-tag"], root, .None)
+    let tag = difuh.stripTrailingNewlines(printed.stdout)
+    if printed.code != .Some(0u64) || !difuh.tools.shared.isVersionTag(tag) {
         if tag.is_empty() {
             toolErr("install.sh --print-tag did not return a vX.Y.Z tag")
         } else {
@@ -25,10 +25,10 @@ fn run() -> u8 needs { std.sys.Host } {
         return 1
     }
     let grepArgs: Vec<str> = ["grep", "-IhoE", "v[0-9]+\\.[0-9]+\\.[0-9]+", "--"]
-    for f in quad.tools.shared.RELEASE_FILES {
+    for f in difuh.tools.shared.RELEASE_FILES {
         grepArgs.push(f.clone())
     }
-    let grep = quad.tools.shared.runCapture("git", grepArgs, root, .None)
+    let grep = difuh.tools.shared.runCapture("git", grepArgs, root, .None)
     let codeOk = grep.code == .Some(0u64) || grep.code == .Some(1u64)
     if !codeOk {
         let codeText = match grep.code {
@@ -66,7 +66,7 @@ fn run() -> u8 needs { std.sys.Host } {
         toolErr(v)
     }
     let filesJoined: Vec<str> = Vec.new()
-    for f in quad.tools.shared.RELEASE_FILES {
+    for f in difuh.tools.shared.RELEASE_FILES {
         filesJoined.push(f.clone())
     }
     toolErr("update ${std.text.join(filesJoined, " ")} to match; see RELEASING.md")

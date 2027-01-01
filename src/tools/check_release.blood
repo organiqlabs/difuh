@@ -1,4 +1,4 @@
-namespace quad.tools.check_release
+namespace difuh.tools.check_release
 
 // Network release gate: verify the published TAG artifacts (checksums match
 // the files at the tag, install.sh/installer report the tag, and a throwaway
@@ -8,7 +8,7 @@ fn toolErr(message: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("check-release: $message")
 }
 
-fn captureReason(out: quad.tools.shared.CmdOut) -> str {
+fn captureReason(out: difuh.tools.shared.CmdOut) -> str {
     match out.code {
         .Some(c) => "exit $c",
         .None => "could not start",
@@ -16,13 +16,13 @@ fn captureReason(out: quad.tools.shared.CmdOut) -> str {
 }
 
 fn runInner(root: str, tmp: str) -> u8 needs { std.sys.Host } {
-    let tagRun = quad.tools.shared.runCapture("bash", ["$root/install.sh".clone(), "--print-tag"], root, .None)
-    let tag = quad.stripTrailingNewlines(tagRun.stdout)
-    if tagRun.code != .Some(0u64) || !quad.tools.shared.isVersionTag(tag) {
+    let tagRun = difuh.tools.shared.runCapture("bash", ["$root/install.sh".clone(), "--print-tag"], root, .None)
+    let tag = difuh.stripTrailingNewlines(tagRun.stdout)
+    if tagRun.code != .Some(0u64) || !difuh.tools.shared.isVersionTag(tag) {
         toolErr("unusable TAG $tag; expected vX.Y.Z")
         return 1
     }
-    let suffix = match quad.installer.platformSuffix() {
+    let suffix = match difuh.installer.platformSuffix() {
         .Some(s) => s,
         .None => {
             toolErr("unsupported platform; cannot verify a published tag here")
@@ -30,7 +30,7 @@ fn runInner(root: str, tmp: str) -> u8 needs { std.sys.Host } {
         }
     }
     let hookName = "prepare-commit-msg-$suffix"
-    let installerName = match quad.installer.installerArtifactName() {
+    let installerName = match difuh.installer.installerArtifactName() {
         .Some(name) => name,
         .None => "installer-$suffix",
     }
@@ -41,12 +41,12 @@ fn runInner(root: str, tmp: str) -> u8 needs { std.sys.Host } {
     // src/installer/checksum.blood (rewritten by bump-release --repo), not a
     // pinned copy, and ignore ambient download overrides: the gate verifies
     // the published tag, not a redirect.
-    let envMap = try { std.sys.EnvMap.from([("QUAD_TAG", tag.clone())])? } catch {
+    let envMap = try { std.sys.EnvMap.from([("DIFUH_TAG", tag.clone())])? } catch {
         std.Malformed { .. } => return 1,
     }
-    let base = quad.installer.rawBase(envMap)
+    let base = difuh.installer.rawBase(envMap)
     for file in artifacts {
-        let fetched = quad.tools.shared.runCapture(
+        let fetched = difuh.tools.shared.runCapture(
             "curl",
             ["-fsSL", "--proto", "=https", "--tlsv1.2", "-o", "$tmp/$file".clone(), "$base/$file".clone()],
             "",
@@ -58,7 +58,7 @@ fn runInner(root: str, tmp: str) -> u8 needs { std.sys.Host } {
         }
     }
 
-    let sums = match quad.tools.shared.readTextOrNone("$tmp/checksums.txt") {
+    let sums = match difuh.tools.shared.readTextOrNone("$tmp/checksums.txt") {
         .Some(t) => t,
         .None => {
             toolErr("cannot read fetched checksums.txt")
@@ -66,35 +66,35 @@ fn runInner(root: str, tmp: str) -> u8 needs { std.sys.Host } {
         }
     }
     for file in bundles.clone() {
-        if quad.installer.publishedSum(sums, file).is_empty() {
+        if difuh.installer.publishedSum(sums, file).is_empty() {
             toolErr("published checksums.txt at $tag has no entry for $file")
             toolErr("check-release: the Blood rewrite publishes per-platform binaries; publish them at the tag (bump TAG if needed) and regenerate checksums with `bash tools/checksums.sh`")
             return 1
         }
     }
     for file in bundles.clone() {
-        let want = quad.installer.publishedSum(sums, file)
-        if quad.installer.sha256File("$tmp/$file") != .Some(want.clone()) {
+        let want = difuh.installer.publishedSum(sums, file)
+        if difuh.installer.sha256File("$tmp/$file") != .Some(want.clone()) {
             toolErr("published checksums do not match the files at $tag")
             return 1
         }
     }
 
-    let pubTag = quad.tools.shared.runCapture("bash", ["$tmp/install.sh".clone(), "--print-tag"], "", .None)
+    let pubTag = difuh.tools.shared.runCapture("bash", ["$tmp/install.sh".clone(), "--print-tag"], "", .None)
     if pubTag.code != .Some(0u64) {
         toolErr("published install.sh --print-tag failed (${captureReason(pubTag)})")
         return 1
     }
-    if quad.stripTrailingNewlines(pubTag.stdout) != tag {
+    if difuh.stripTrailingNewlines(pubTag.stdout) != tag {
         toolErr("published install.sh reports TAG ${pubTag.stdout}, not $tag")
         return 1
     }
-    let jsTag = quad.tools.shared.runCapture("$tmp/$installerName".clone(), ["--print-tag"], "", .None)
+    let jsTag = difuh.tools.shared.runCapture("$tmp/$installerName".clone(), ["--print-tag"], "", .None)
     if jsTag.code != .Some(0u64) {
         toolErr("published $installerName --print-tag failed (${captureReason(jsTag)})")
         return 1
     }
-    if quad.stripTrailingNewlines(jsTag.stdout) != tag {
+    if difuh.stripTrailingNewlines(jsTag.stdout) != tag {
         toolErr("published $installerName reports TAG ${jsTag.stdout}, not $tag")
         return 1
     }
@@ -109,7 +109,7 @@ fn runInner(root: str, tmp: str) -> u8 needs { std.sys.Host } {
         toolErr("could not create throwaway directories for $tag")
         return 1
     }
-    let initRepo = quad.tools.shared.runCapture("git", ["-C", "$tmp/repo".clone(), "init", "-q"], "", .None)
+    let initRepo = difuh.tools.shared.runCapture("git", ["-C", "$tmp/repo".clone(), "init", "-q"], "", .None)
     if initRepo.code != .Some(0u64) {
         toolErr("could not init throwaway repo for $tag")
         return 1
@@ -120,11 +120,11 @@ fn runInner(root: str, tmp: str) -> u8 needs { std.sys.Host } {
     } catch {
         std.Malformed { .. } => return 1,
     }
-    let install = quad.tools.shared.runCapture(
+    let install = difuh.tools.shared.runCapture(
         "bash",
         ["$tmp/install.sh".clone(), "--dir", "$tmp/repo".clone()],
         "",
-        .Some(quad.envEntries(installEnv)),
+        .Some(difuh.envEntries(installEnv)),
     )
     if install.code != .Some(0u64) {
         if !install.stdout.is_empty() {
@@ -151,10 +151,10 @@ fn runInner(root: str, tmp: str) -> u8 needs { std.sys.Host } {
 }
 
 fn run() -> u8 needs { std.sys.Host } {
-    let root = match quad.tools.shared.findRoot() {
+    let root = match difuh.tools.shared.findRoot() {
         .Some(r) => r,
         .None => {
-            toolErr("package.blood not found; run from a quad checkout")
+            toolErr("package.blood not found; run from a difuh checkout")
             return 1
         }
     }
@@ -164,7 +164,7 @@ fn run() -> u8 needs { std.sys.Host } {
         }
         .None => "/tmp",
     }
-    let tmp = "$tmpBase/quad-release-${quad.randomSuffix()}"
+    let tmp = "$tmpBase/difuh-release-${difuh.randomSuffix()}"
     let made = try { std.sys.Fs.make_dir_all(tmp)?; true } catch {
         std.sys.IoError { .. } => {
             toolErr("could not create temp directory $tmp")

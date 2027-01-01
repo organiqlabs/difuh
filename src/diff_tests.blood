@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 fn initRepo(t: std.r#test.TempDir) -> str needs { std.sys.Host } {
     let repo = t.path()
@@ -18,7 +18,7 @@ fn manualKnobs(maxDiffChars: u64) -> Knobs {
 
 test "registry paths and secrets are excluded from the staged diff" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("quad-diff-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-diff-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let repo = initRepo(t)
         std.sys.Fs.write("$repo/secret.pem", std.bytes.of_str("SEN-PEM-1 secret"))?
@@ -37,7 +37,7 @@ test "registry paths and secrets are excluded from the staged diff" {
 
 test "an over-budget diff is truncated with a line-boundary note" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("quad-trunc-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-trunc-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let repo = initRepo(t)
         let body: str = ""
@@ -64,7 +64,7 @@ test "an over-budget diff is truncated with a line-boundary note" {
 
 test "detached HEAD renders a short SHA instead of a bare Branch line" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("quad-detach-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-detach-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let repo = initRepo(t)
         let _co = runGit(["checkout", "-q", "--detach", "HEAD"], repo, .None)
@@ -81,7 +81,7 @@ test "detached HEAD renders a short SHA instead of a bare Branch line" {
 
 test "empty staged diff collects nothing" {
     provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("quad-empty-")?
+        let t = std.r#test.TempDir.with_prefix("difuh-empty-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let repo = initRepo(t)
         let ctx = collectDiff(manualKnobs(18000), repo)

@@ -56,8 +56,8 @@ if [ ! -f "$HOOK" ] || [ ! -f "$INSTALLER" ]; then
 fi
 PROBE="$(mktemp -d)"
 trap 'rm -rf "$PROBE"' EXIT
-blood build quad.main -o "$PROBE/$HOOK"
-blood build quad.installer.main -o "$PROBE/$INSTALLER"
+blood build difuh.main -o "$PROBE/$HOOK"
+blood build difuh.installer.main -o "$PROBE/$INSTALLER"
 cmp "$HOOK" "$PROBE/$HOOK" || { echo "test: $HOOK is stale relative to src/; run: sh tools/build.sh && sh tools/checksums.sh" >&2; exit 1; }
 cmp "$INSTALLER" "$PROBE/$INSTALLER" || { echo "test: $INSTALLER is stale relative to src/; run: sh tools/build.sh && sh tools/checksums.sh" >&2; exit 1; }
 
@@ -73,9 +73,9 @@ else
 fi
 
 echo "== e2e (hook) =="
-blood build quad.stubserver.main -o "$PROBE/stubserver"
-QUAD_HOOK_BIN="$PWD/$HOOK" QUAD_INSTALLER_BIN="$PWD/$INSTALLER" QUAD_STUB_BIN="$PROBE/stubserver" sh tests/e2e/hook.sh
+blood build difuh.stubserver.main -o "$PROBE/stubserver"
+DIFUH_HOOK_BIN="$PWD/$HOOK" DIFUH_INSTALLER_BIN="$PWD/$INSTALLER" DIFUH_STUB_BIN="$PROBE/stubserver" sh tests/e2e/hook.sh
 echo "== e2e (installer) =="
-QUAD_HOOK_BIN="$PWD/$HOOK" QUAD_INSTALLER_BIN="$PWD/$INSTALLER" QUAD_STUB_BIN="$PROBE/stubserver" sh tests/e2e/installer.sh
+DIFUH_HOOK_BIN="$PWD/$HOOK" DIFUH_INSTALLER_BIN="$PWD/$INSTALLER" DIFUH_STUB_BIN="$PROBE/stubserver" sh tests/e2e/installer.sh
 
 echo "test: all gates passed"

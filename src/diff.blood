@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 /// Everything the prompt needs from the staged diff.
 pub struct DiffContext {

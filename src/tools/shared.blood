@@ -1,4 +1,4 @@
-namespace quad.tools.shared
+namespace difuh.tools.shared
 
 // Shared subprocess and checkout helpers for the gate tools in tools/.
 

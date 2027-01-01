@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 // Message-file inspection and same-directory atomic write.
 
@@ -46,7 +46,7 @@ pub fn isWritableDir(path: str) -> bool needs { std.sys.Fs, std.sys.Process, std
             if attempt >= 4 {
                 break false
             }
-            let probe = "$path/.quad-write-probe-${std.sys.Process.pid()}-${randomSuffix()}"
+            let probe = "$path/.difuh-write-probe-${std.sys.Process.pid()}-${randomSuffix()}"
             let fd = try {
                 std.sys.Fs.open_mode_os(std.path.OsPath.from_str(probe), std.sys.OpenHow.CreateNew, 420)?
             } catch {

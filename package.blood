@@ -1,7 +1,7 @@
 Package {
-    name: "quad"
+    name: "difuh"
     version: "2.0.0"
-    entry: "quad.main"
+    entry: "difuh.main"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
@@ -11,7 +11,7 @@ Package {
         Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
     ffi: Ffi {
-        symbols: ["quad_trap_install", "quad_set_sibling", "quad_clear_sibling"]
+        symbols: ["difuh_trap_install", "difuh_set_sibling", "difuh_clear_sibling"]
         common: Link { c_sources: ["native/trap.c"] }
     }
     toolchain: "0.0.30"

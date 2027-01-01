@@ -3,9 +3,9 @@
 # stub server serving this checkout (no external network).
 set -u
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
-HOOK_BIN="${QUAD_HOOK_BIN:?QUAD_HOOK_BIN not set}"
-INSTALLER_BIN="${QUAD_INSTALLER_BIN:?QUAD_INSTALLER_BIN not set}"
-STUB="${QUAD_STUB_BIN:?QUAD_STUB_BIN not set}"
+HOOK_BIN="${DIFUH_HOOK_BIN:?DIFUH_HOOK_BIN not set}"
+INSTALLER_BIN="${DIFUH_INSTALLER_BIN:?DIFUH_INSTALLER_BIN not set}"
+STUB="${DIFUH_STUB_BIN:?DIFUH_STUB_BIN not set}"
 
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) SUFFIX=linux-x86_64 ;;
@@ -76,7 +76,7 @@ mkdir -p "$TMPD/boot"
 cp "$ROOT/install.sh" "$TMPD/boot/install.sh"
 REPO1="$TMPD/repo1"
 setup_repo "$REPO1"
-QUAD_RAW_URL="$RAW_URL" sh "$TMPD/boot/install.sh" --dir "$REPO1" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "bootstrap exit: $(cat "$TMPD/err.txt")"
+DIFUH_RAW_URL="$RAW_URL" sh "$TMPD/boot/install.sh" --dir "$REPO1" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "bootstrap exit: $(cat "$TMPD/err.txt")"
 [ -x "$REPO1/.git/hooks/prepare-commit-msg" ] || fail "hook not placed executable"
 cmp "$REPO1/.git/hooks/prepare-commit-msg" "$HOOK_BIN" || fail "placed hook bytes differ from published binary"
 ok "bootstrap verifies installer and installs the published hook byte-for-byte"
@@ -86,35 +86,41 @@ REPO2="$TMPD/repo2"
 setup_repo "$REPO2"
 printf '#!/bin/sh\necho foreign\n' > "$REPO2/.git/hooks/prepare-commit-msg"
 chmod 0755 "$REPO2/.git/hooks/prepare-commit-msg"
-QUAD_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --dir "$REPO2" > "$TMPD/out.txt" 2> "$TMPD/err.txt"
+DIFUH_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --dir "$REPO2" > "$TMPD/out.txt" 2> "$TMPD/err.txt"
 rc=$?
 [ $rc = 1 ] || fail "foreign refusal exit $rc (want 1): $(cat "$TMPD/err.txt")"
 grep -q 'refusing to overwrite without --force' "$TMPD/err.txt" || fail "foreign refusal message: $(cat "$TMPD/err.txt")"
 grep -q foreign "$REPO2/.git/hooks/prepare-commit-msg" || fail "foreign hook clobbered"
-QUAD_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --dir "$REPO2" --force > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "force install exit: $(cat "$TMPD/err.txt")"
+DIFUH_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --dir "$REPO2" --force > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "force install exit: $(cat "$TMPD/err.txt")"
 cmp "$REPO2/.git/hooks/prepare-commit-msg" "$HOOK_BIN" || fail "forced install bytes differ"
 ls "$REPO2/.git/hooks"/prepare-commit-msg.bak.* >/dev/null 2>&1 || fail "foreign hook backup missing"
 ok "foreign hook refused without --force; --force backs up and installs"
 
-# 5. older quad hook upgrades without --force and is backed up
-printf '// quad-hook-signature: managed\nold\n' > "$REPO1/.git/hooks/prepare-commit-msg"
-QUAD_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --dir "$REPO1" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "upgrade exit: $(cat "$TMPD/err.txt")"
+# 5. older difuh hook upgrades without --force and is backed up
+printf '// difuh-hook-signature: managed\nold\n' > "$REPO1/.git/hooks/prepare-commit-msg"
+DIFUH_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --dir "$REPO1" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "upgrade exit: $(cat "$TMPD/err.txt")"
 cmp "$REPO1/.git/hooks/prepare-commit-msg" "$HOOK_BIN" || fail "upgrade bytes differ"
 ls "$REPO1/.git/hooks"/prepare-commit-msg.bak.* >/dev/null 2>&1 || fail "upgrade backup missing"
-ok "older quad hook upgrades without --force (backup kept)"
+ok "older difuh hook upgrades without --force (backup kept)"
+
+# 5b. pre-rebrand quad hook still upgrades without --force
+printf '// quad-hook-signature: managed\nold\n' > "$REPO1/.git/hooks/prepare-commit-msg"
+DIFUH_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --dir "$REPO1" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "pre-rebrand upgrade exit: $(cat "$TMPD/err.txt")"
+cmp "$REPO1/.git/hooks/prepare-commit-msg" "$HOOK_BIN" || fail "pre-rebrand upgrade bytes differ"
+ok "pre-rebrand quad hook upgrades without --force"
 
 # 6. --uninstall moves the hook aside
-QUAD_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --uninstall --dir "$REPO1" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "uninstall exit: $(cat "$TMPD/err.txt")"
+DIFUH_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --uninstall --dir "$REPO1" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "uninstall exit: $(cat "$TMPD/err.txt")"
 [ ! -f "$REPO1/.git/hooks/prepare-commit-msg" ] || fail "hook still present after uninstall"
 ls "$REPO1/.git/hooks"/prepare-commit-msg.uninstalled.* >/dev/null 2>&1 || fail "uninstalled aside copy missing"
 ok "--uninstall moves the hook aside"
 
 # 7. global install claims core.hooksPath; global uninstall releases it
-QUAD_RAW_URL="$RAW_URL" "$INSTALLER_BIN" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "global install exit: $(cat "$TMPD/err.txt")"
+DIFUH_RAW_URL="$RAW_URL" "$INSTALLER_BIN" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "global install exit: $(cat "$TMPD/err.txt")"
 [ "$(git config --global core.hooksPath)" = "$HOME/.config/git/hooks" ] || fail "core.hooksPath not claimed: $(git config --global core.hooksPath)"
 [ -x "$HOME/.config/git/hooks/prepare-commit-msg" ] || fail "global hook missing"
 grep -q 'WARNING: global core.hooksPath makes Git ignore' "$TMPD/err.txt" || fail "global warning absent: $(cat "$TMPD/err.txt")"
-QUAD_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --uninstall > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "global uninstall exit: $(cat "$TMPD/err.txt")"
+DIFUH_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --uninstall > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "global uninstall exit: $(cat "$TMPD/err.txt")"
 if git config --global core.hooksPath >/dev/null 2>&1; then
   fail "core.hooksPath not released on global uninstall"
 fi
@@ -126,7 +132,7 @@ ALLROOT="$TMPD/allroot"
 mkdir -p "$ALLROOT/sub"
 setup_repo "$ALLROOT/a"
 setup_repo "$ALLROOT/sub/b"
-QUAD_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --all "$ALLROOT" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "--all exit: $(cat "$TMPD/err.txt")"
+DIFUH_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --all "$ALLROOT" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "--all exit: $(cat "$TMPD/err.txt")"
 [ -x "$ALLROOT/a/.git/hooks/prepare-commit-msg" ] || fail "--all missed repo a"
 [ -x "$ALLROOT/sub/b/.git/hooks/prepare-commit-msg" ] || fail "--all missed repo b"
 ok "--all installs into every repository under the root"
@@ -134,16 +140,16 @@ ok "--all installs into every repository under the root"
 # 9. no repositories found is an error
 EMPTY="$TMPD/empty"
 mkdir -p "$EMPTY"
-QUAD_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --all "$EMPTY" > "$TMPD/out.txt" 2> "$TMPD/err.txt"
+DIFUH_RAW_URL="$RAW_URL" "$INSTALLER_BIN" --all "$EMPTY" > "$TMPD/out.txt" 2> "$TMPD/err.txt"
 rc=$?
 [ $rc = 1 ] || fail "empty --all exit $rc (want 1)"
 grep -q 'no git repositories found' "$TMPD/err.txt" || fail "empty message absent: $(cat "$TMPD/err.txt")"
 ok "--all with no repositories errors cleanly"
 
-# 10. checkout install (no QUAD_RAW_URL) reads artifacts from this tree
+# 10. checkout install (no DIFUH_RAW_URL) reads artifacts from this tree
 REPO10="$TMPD/repo10"
 setup_repo "$REPO10"
-env -u QUAD_RAW_URL -u QUAD_RAW sh "$ROOT/install.sh" --dir "$REPO10" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "checkout install exit: $(cat "$TMPD/err.txt")"
+env -u DIFUH_RAW_URL -u DIFUH_RAW sh "$ROOT/install.sh" --dir "$REPO10" > "$TMPD/out.txt" 2> "$TMPD/err.txt" || fail "checkout install exit: $(cat "$TMPD/err.txt")"
 [ -x "$REPO10/.git/hooks/prepare-commit-msg" ] || fail "checkout install did not place the hook"
 cmp "$REPO10/.git/hooks/prepare-commit-msg" "$HOOK_BIN" || fail "checkout-installed hook bytes differ"
 ok "checkout install verifies against the tree's own checksums.txt (no tag needed)"

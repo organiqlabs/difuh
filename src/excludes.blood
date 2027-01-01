@@ -1,4 +1,4 @@
-namespace quad
+namespace difuh
 
 // Secret-exclude pathspecs baked into the hook at build time. The hook is a
 // single self-contained binary, so there is no runtime dependency on the
