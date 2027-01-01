@@ -15,17 +15,6 @@ pub struct CmdOut {
     pub stderr: str,
 }
 
-/// Entry list ("K=V") for a child environment replacing the inherited one.
-pub fn envMapEntries(env: std.sys.EnvMap) -> Vec<str> {
-    let entries: Vec<str> = Vec.new()
-    for e in std.sys.EnvMap.entries_bytes(env) {
-        let key = std.text.from_utf8_lossy(e.key.view_of())
-        let value = std.text.from_utf8_lossy(e.value.view_of())
-        entries.push("$key=$value")
-    }
-    entries
-}
-
 /// Run a command capturing stdout/stderr; code is None on spawn failure or
 /// death by signal. `env` Some replaces the child environment outright.
 pub fn runCapture(program: str, args: Vec<str>, cwd: str, env: Option<Vec<str>>) -> CmdOut needs { std.sys.Process } {

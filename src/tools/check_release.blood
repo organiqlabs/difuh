@@ -124,7 +124,7 @@ fn runInner(root: str, tmp: str) -> u8 needs { std.sys.Host } {
         "bash",
         ["$tmp/install.sh".clone(), "--dir", "$tmp/repo".clone()],
         "",
-        .Some(quad.tools.shared.envMapEntries(installEnv)),
+        .Some(quad.envEntries(installEnv)),
     )
     if install.code != .Some(0u64) {
         if !install.stdout.is_empty() {

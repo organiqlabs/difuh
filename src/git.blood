@@ -23,6 +23,18 @@ fn buildCommand(args: Vec<str>, cwd: str, env: Option<Vec<str>>) -> std.sys.Comm
     cmd
 }
 
+/// Entry list ("K=V") for a child environment replacing the inherited one.
+/// The single env serializer shared by the installer and the gate tools.
+pub fn envEntries(env: std.sys.EnvMap) -> Vec<str> {
+    let entries: Vec<str> = Vec.new()
+    for e in std.sys.EnvMap.entries_bytes(env) {
+        let key = std.text.from_utf8_lossy(e.key.view_of())
+        let value = std.text.from_utf8_lossy(e.value.view_of())
+        entries.push("$key=$value")
+    }
+    entries
+}
+
 /// Run `git` and return stdout with trailing newlines stripped (the shell
 /// `$(...)` convention). `env`, when Some, replaces the child environment
 /// outright; None inherits this process's environment.

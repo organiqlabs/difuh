@@ -16,19 +16,9 @@ pub fn errOut(message: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("quad-install: $message")
 }
 
-fn envEntries(env: std.sys.EnvMap) -> Vec<str> {
-    let entries: Vec<str> = Vec.new()
-    for e in std.sys.EnvMap.entries_bytes(env) {
-        let key = std.text.from_utf8_lossy(e.key.view_of())
-        let value = std.text.from_utf8_lossy(e.value.view_of())
-        entries.push("$key=$value")
-    }
-    entries
-}
-
 /// Run git with the context environment replacing the child environment.
 pub fn ctxGit(ctx: InstallerCtx, args: Vec<str>) -> quad.GitRun needs { std.sys.Process } {
-    quad.runGit(args, "", .Some(envEntries(ctx.env)))
+    quad.runGit(args, "", .Some(quad.envEntries(ctx.env)))
 }
 
 /// Run `git config --global ...`; callers use `.stdout` and/or `.ok` explicitly.
@@ -46,15 +36,8 @@ fn envGetCtx(env: std.sys.EnvMap, name: str) -> Option<str> {
 
 fn requireHome(env: std.sys.EnvMap) -> Option<str> needs { std.sys.Stdio } {
     match envGetCtx(env, "HOME") {
-        .Some(home) => {
-            if home.is_empty() {
-                errOut("HOME is not set; cannot resolve the global git hooks directory. Set HOME, or pass --dir PATH / --all ROOT to install into specific repositories.")
-                .None
-            } else {
-                .Some(home.clone())
-            }
-        }
-        .None => {
+        .Some(home) if !home.is_empty() => .Some(home.clone()),
+        _ => {
             errOut("HOME is not set; cannot resolve the global git hooks directory. Set HOME, or pass --dir PATH / --all ROOT to install into specific repositories.")
             .None
         }

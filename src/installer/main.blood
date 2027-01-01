@@ -368,7 +368,7 @@ fn uninstallOne(kind: DestKind, target: str, hookSum: str, force: bool, ctx: Ins
 
 /// Orchestration: parses, renders the parse action, then runs the
 /// install/uninstall flow. Returns the exit code; only `main` exits.
-pub fn run(argv: Vec<str>, env: std.sys.EnvMap) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc, http.Client } {
+pub fn run(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc, http.Client } {
     let opts = match parseArgs(argv) {
         .PrintTag => {
             printOut("$TAG\n")
@@ -384,7 +384,7 @@ pub fn run(argv: Vec<str>, env: std.sys.EnvMap) -> u8 needs { std.sys.Fs, std.sy
         }
         .Options(o) => o,
     }
-    let ctx = InstallerCtx { env: env.clone() }
+    let ctx = InstallerCtx { env: std.sys.Env.snapshot() }
 
     if !ctxGit(ctx, ["--version"]).ok {
         errOut("'git' not found; install it and retry")
@@ -399,7 +399,7 @@ pub fn run(argv: Vec<str>, env: std.sys.EnvMap) -> u8 needs { std.sys.Fs, std.sy
         }
     }
 
-    let raw = rawBase(env)
+    let raw = rawBase(ctx.env)
     let sumsText = match try { fetchText(raw, "checksums.txt")? } {
         .Ok(t) => t.clone(),
         .Err(_) => {
@@ -476,7 +476,7 @@ pub fn main() -> u8 {
             std.sys.EnvMap.get(snapshot, "QUAD_RAW") is .Some(_)
         let cfg = http.ClientFetchConfig { allow_http: permissive, allow_private_ips: permissive }
         provide { tls.Unaudited, http.ClientFetch(cfg), http.DnsLookup, std.os.Libc } {
-            run(std.os.args(), snapshot)
+            run(std.os.args())
         }
     }
 }

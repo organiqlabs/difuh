@@ -192,3 +192,4 @@ in the same change instead of re-stating the rule.
 | Published binaries and `checksums.txt` match `src/` | bundle-drift byte-compare + `checksums --check` in `sh tools/test.sh` |
 | After rebuilding, the installed dogfood hook is refreshed to the published binary | conditional `check-installed-hook` step in `sh tools/test.sh` (runs iff a hook is installed at the hooksPath-resolved path) |
 | Blood toolchain pin and `package.lock` refs match (`source: .Blood` locks to the compiler's tag) | `toolchain:` pin in `package.blood`; checker rejects lock refs that exceed the manifest edge |
+| One child-env serializer and one env carrier in installer/tools: `quad.envEntries` in `src/git.blood` builds every child env; `InstallerCtx.env` is the only environment `run()` reads | type-enforced: `run()` takes no env parameter, and the duplicate builders in `hooks_path.blood`/`tools/shared.blood` are deleted |
