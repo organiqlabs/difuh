@@ -135,9 +135,13 @@ native Blood binaries, the bootstrap and gates are POSIX sh.
   script (and, for Blood tools, its `src/tools/*.blood` main) first.
 - `sh tools/check-installed-hook.sh` is the dogfooding drift guard: it
   compares the hooksPath-resolved installed hook against the published hash
-  in `checksums.txt`. It is environment-dependent and deliberately outside
-  `sh tools/test.sh`. If it reports STALE, refresh the local copy with
-  `install -m755 prepare-commit-msg-<platform> "$(git rev-parse --git-path hooks)/prepare-commit-msg"`.
+  in `checksums.txt`. `sh tools/test.sh` runs it whenever an installed hook
+  exists at the hooksPath-resolved path (and skips with a note when none
+  does), so rebuilding without refreshing the dogfood copy fails the gate
+  instead of silently drifting. If it reports STALE, refresh the local
+  copy with
+  `install -m755 prepare-commit-msg-<platform> "$(git rev-parse --git-path hooks)/prepare-commit-msg"`
+  and re-run.
 - `sh tools/check-release.sh` is the network release gate: it reads `TAG` via
   `sh install.sh --print-tag`, fetches `checksums.txt`, `install.sh`, and the
   platform binaries from that tag, verifies the published hashes, and
@@ -174,3 +178,17 @@ native Blood binaries, the bootstrap and gates are POSIX sh.
   the Blood stub server `quad.stubserver.main`; no network). The unit suites
   use `http.Client.Stub` for the draft API and sandboxed temp git repos, so
   they never touch the network, the real home, or global config.
+
+## Rule table
+
+Each rule pairs with what enforces it. A rule with no enforcement is a
+wish; when a mistake recurs despite a row here, strengthen the enforcement
+in the same change instead of re-stating the rule.
+
+| Rule | Enforced by |
+| --- | --- |
+| Release TAG/repo literals live only in the release-bearing files and agree with `install.sh`'s `TAG` (read via `sh install.sh --print-tag`, never by parsing the assignment) | `check-version` + `bump-release --check` in `sh tools/test.sh`; single `RELEASE_FILES` list in `src/tools/shared.blood` |
+| Generated blocks (deny-list, knob docs) are never hand-edited; edit `secret-excludes.registry` / `src/knobs.blood` and regenerate | `generate-excludes --check` + `generate-knobs --check` in `sh tools/test.sh` |
+| Published binaries and `checksums.txt` match `src/` | bundle-drift byte-compare + `checksums --check` in `sh tools/test.sh` |
+| After rebuilding, the installed dogfood hook is refreshed to the published binary | conditional `check-installed-hook` step in `sh tools/test.sh` (runs iff a hook is installed at the hooksPath-resolved path) |
+| Blood toolchain pin and `package.lock` refs match (`source: .Blood` locks to the compiler's tag) | `toolchain:` pin in `package.blood`; checker rejects lock refs that exceed the manifest edge |

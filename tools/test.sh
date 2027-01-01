@@ -1,8 +1,9 @@
 #!/bin/sh
 # Full local gate suite (`sh tools/test.sh`): every check in dependency
 # order, stopping at the first failure. Offline: no network access.
-# check-installed-hook (dogfooding) and check-release (network) are
-# deliberately outside this gate.
+# check-release (network) is deliberately outside this gate.
+# check-installed-hook runs below only when a hook is actually installed,
+# so a machine that dogfoods a stale hook fails here instead of silently.
 set -eu
 CDPATH= cd -- "$(dirname -- "$0")/.." || exit 1
 
@@ -50,6 +51,14 @@ cmp "$INSTALLER" "$PROBE/$INSTALLER" || { echo "test: $INSTALLER is stale relati
 
 echo "== checksums =="
 sh tools/checksums.sh --check
+
+echo "== installed hook (dogfood drift) =="
+INSTALLED_HOOK="$(git rev-parse --git-path hooks)/prepare-commit-msg"
+if [ -f "$INSTALLED_HOOK" ]; then
+  sh tools/check-installed-hook.sh
+else
+  echo "check-installed-hook: no installed hook at $INSTALLED_HOOK; skipped"
+fi
 
 echo "== e2e (hook) =="
 blood build quad.stubserver.main -o "$PROBE/stubserver"
